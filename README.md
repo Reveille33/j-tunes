@@ -14,8 +14,10 @@ A desktop podcast player for a large local library: subscribe, download, and lis
 - Keep an Up Next queue that continues when an episode ends.
 - Download episodes, including pause, resume from a partial file, retry, and cancel.
 - Import an existing folder of audio files, and import or export subscriptions as OPML.
-- Search titles, descriptions, and filenames with SQLite FTS5, and filter by podcast, year, and played state.
-- Listening stats, a storage view of downloaded files, and dark and light themes.
+- Search titles, descriptions, and filenames with SQLite FTS5. Narrow the search to one of those fields, and filter by podcast, year, played state, and favorites.
+- Playlists, an Up Next queue, and a right-hand drawer for the queue, active downloads, and episode details.
+- Right-click an episode or a podcast for the actions that used to live only in the row.
+- Listening stats, a storage view of downloaded files, and dark, light, and system themes. The window remembers its size.
 
 ## Download
 
@@ -40,7 +42,7 @@ npm run build && npx electron-builder --win nsis --publish never
 
 On a Mac, `npm run dist:mac` builds unsigned Apple silicon and Intel disk images and zips (`release/j-Tunes-<version>-arm64.dmg` and `release/j-Tunes-<version>-x64.dmg`, plus matching `.zip` files). Each package gets the `better-sqlite3` prebuild for that architecture. The first launch of an unsigned app is blocked by Gatekeeper: right-click the app and choose **Open**, or go to **System Settings > Privacy & Security** and choose **Open Anyway**.
 
-`--publish never` writes the installer under `release/` and does not publish a release. `npm run screenshots` rebuilds the app and refreshes the PNGs in `docs/screenshots/` from invented demo data.
+`--publish never` writes the installer under `release/` and does not publish a release. `npm run screenshots` rebuilds the app and refreshes the PNGs in `docs/screenshots/`. The library in those pictures is the Hill-Man Morning Show, with a few other made-up shows so the sidebar is not empty.
 
 ## Stack
 

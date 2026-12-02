@@ -4,6 +4,7 @@ import { IPC } from '@shared/ipc'
 import {
   episodeIdSchema,
   podcastIdSchema,
+  enqueueManySchema,
   deleteDownloadSchema,
   deleteDownloadsSchema
 } from '@shared/validation'
@@ -38,6 +39,11 @@ export function registerDownloadHandlers(ctx: AppContext): void {
     ctx.downloads.enqueue(episodeId)
   })
 
+  ipcMain.handle(IPC.DOWNLOADS_ENQUEUE_MANY, (_event, raw: unknown) => {
+    const { episodeIds } = enqueueManySchema.parse(raw)
+    ctx.downloads.enqueueMany(episodeIds)
+  })
+
   ipcMain.handle(IPC.DOWNLOADS_ENQUEUE_PODCAST, (_event, raw: unknown) => {
     const { podcastId } = podcastIdSchema.parse(raw)
     ctx.downloads.enqueuePodcast(podcastId)
@@ -48,14 +54,30 @@ export function registerDownloadHandlers(ctx: AppContext): void {
     ctx.downloads.pause(episodeId)
   })
 
+  ipcMain.handle(IPC.DOWNLOADS_PAUSE_ALL, () => {
+    ctx.downloads.pauseAll()
+  })
+
   ipcMain.handle(IPC.DOWNLOADS_RESUME, (_event, raw: unknown) => {
     const { episodeId } = episodeIdSchema.parse(raw)
     ctx.downloads.resume(episodeId)
   })
 
+  ipcMain.handle(IPC.DOWNLOADS_RESUME_ALL, () => {
+    ctx.downloads.resumeAll()
+  })
+
   ipcMain.handle(IPC.DOWNLOADS_CANCEL, (_event, raw: unknown) => {
     const { episodeId } = episodeIdSchema.parse(raw)
     ctx.downloads.cancel(episodeId)
+  })
+
+  ipcMain.handle(IPC.DOWNLOADS_CANCEL_ALL, () => {
+    ctx.downloads.cancelAll()
+  })
+
+  ipcMain.handle(IPC.DOWNLOADS_RETRY_FAILED, () => {
+    ctx.downloads.retryFailed()
   })
 
   /**

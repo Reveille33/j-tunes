@@ -35,20 +35,21 @@ describe('about panel', () => {
 describe('application menu', () => {
   const openSettings = vi.fn()
   const showAbout = vi.fn()
+  const send = vi.fn()
 
   it('keeps About in the macOS app menu and does not add a second one', () => {
     const template = applicationMenuTemplate({
       platform: 'darwin',
       appName: APP_NAME,
       openSettings,
-      showAbout
+      showAbout,
+      send
     })
 
     const appMenu = submenu(item(template, APP_NAME))
     expect(appMenu[0]).toMatchObject({ role: 'about' })
     expect(labels(appMenu)).toContain('Settings…')
-    expect(item(template, 'Help')).toBeUndefined()
-    expect(labels(template.flatMap((entry) => submenu(entry)))).not.toContain(ABOUT_MENU_LABEL)
+    expect(labels(submenu(item(template, 'Help')))).not.toContain(ABOUT_MENU_LABEL)
   })
 
   it('puts About in the Help menu on Windows', () => {
@@ -56,15 +57,17 @@ describe('application menu', () => {
       platform: 'win32',
       appName: APP_NAME,
       openSettings,
-      showAbout
+      showAbout,
+      send
     })
 
     expect(item(template, APP_NAME)).toBeUndefined()
     const help = submenu(item(template, 'Help'))
-    expect(help).toEqual([{ label: ABOUT_MENU_LABEL, click: showAbout }])
+    const about = help.find((entry) => entry.label === ABOUT_MENU_LABEL)
+    expect(about?.click).toBe(showAbout)
     expect(labels(submenu(item(template, 'File')))).toContain('Settings…')
 
-    help[0]?.click?.({} as never, undefined, {} as never)
+    about?.click?.({} as never, undefined, {} as never)
     expect(showAbout).toHaveBeenCalledOnce()
   })
 })

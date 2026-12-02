@@ -4,7 +4,7 @@ import Database from 'better-sqlite3'
 import { MIGRATIONS } from '../src/main/db/migrations.ts'
 import { artworkDataUrl } from './demoArtwork.ts'
 
-const FEATURED = 'Glass Orchard'
+const FEATURED = 'This Is Goodbye'
 
 interface DemoEpisode {
   title: string
@@ -23,28 +23,34 @@ interface DemoShow {
 
 const SHOWS: DemoShow[] = [
   {
-    title: 'Lantern Hours',
-    author: 'Mira Sol',
+    title: 'Hill-Man Morning Show',
+    author: 'Greg Hill',
     color: [196, 92, 42],
     mark: 'ring',
     episodes: [
       {
         title: FEATURED,
-        description: 'A walk through an orchard that only appears after dusk.',
+        description: 'The last morning show.',
         daysAgo: 2,
         duration: 40
       },
       {
-        title: 'The Spare Key',
-        description: 'What the night desk keeps in the drawer nobody labels.',
+        title: 'You Gave Me Stress',
+        description: 'A second hour of farewells.',
         daysAgo: 16,
         duration: 28 * 60
       },
       {
-        title: 'Low Tide Letters',
-        description: 'Notes washed up where the path used to be.',
+        title: "I'm Gonna Miss You",
+        description: 'Listeners call in to say goodbye.',
         daysAgo: 40,
         duration: 34 * 60
+      },
+      {
+        title: 'A Trip Down Memory Lane',
+        description: 'Old bits from the morning show.',
+        daysAgo: 60,
+        duration: 43 * 60
       }
     ]
   },
@@ -178,7 +184,7 @@ export function seedDemoLibrary(userDataDir: string): void {
 
   if (featuredId === null) throw new Error('Demo library is missing the featured episode')
 
-  const audioPath = join(downloadDir, 'glass-orchard.wav')
+  const audioPath = join(downloadDir, 'this-is-goodbye.wav')
   writeSilenceWav(audioPath, 40)
   db.prepare(
     `UPDATE episodes
@@ -190,9 +196,9 @@ export function seedDemoLibrary(userDataDir: string): void {
     'INSERT INTO chapters (episode_id, start_secs, title) VALUES (?, ?, ?)'
   )
   for (const chapter of [
-    [0, 'Cold open'],
-    [12, 'The gate'],
-    [26, 'What the lantern shows']
+    [0, 'Open'],
+    [12, 'Calls'],
+    [26, 'Sign-off']
   ] as const) {
     insertChapter.run(featuredId, chapter[0], chapter[1])
   }

@@ -1,7 +1,8 @@
-import { app, BrowserWindow, Menu, protocol } from 'electron'
+import { app, BrowserWindow, Menu, nativeTheme, protocol } from 'electron'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { AppContext } from './appContext'
+import { closeDb } from './db/connection'
 import { registerIpcHandlers } from './ipc'
 import { createWindow, resolvePreloadPath } from './window'
 import { buildApplicationMenu } from './menu'
@@ -32,6 +33,7 @@ protocol.registerSchemesAsPrivileged([
 
 let mainWindow: BrowserWindow | null = null
 let appContext: AppContext | null = null
+let ipcRegistered = false
 
 function focusExistingWindow(): void {
   if (!mainWindow) return
@@ -40,28 +42,45 @@ function focusExistingWindow(): void {
 }
 
 function bootstrap(): void {
-  appContext = new AppContext((channel, payload) => {
-    mainWindow?.webContents.send(channel, payload)
-  })
+  if (!appContext) {
+    appContext = new AppContext((channel, payload) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(channel, payload)
+      }
+    })
+  }
 
   const settings = appContext.getSettings()
+  nativeTheme.themeSource = settings.theme
 
   mainWindow = createWindow({
     preloadPath: resolvePreloadPath(),
     rendererUrl: process.env['ELECTRON_RENDERER_URL'],
     rendererFile: join(currentDir, '../renderer/index.html'),
-    theme: settings.theme
+    theme: settings.theme,
+    bounds: appContext.settings.getWindowBounds(),
+    onBoundsChange: (bounds) => {
+      appContext?.settings.setWindowBounds(bounds)
+    }
   })
 
   mainWindow.on('closed', () => {
     mainWindow = null
   })
 
-  registerIpcHandlers(appContext, () => mainWindow)
+  if (!ipcRegistered) {
+    registerIpcHandlers(appContext, () => mainWindow)
+    ipcRegistered = true
+  }
 
-  // The native File menu (and its Cmd/Ctrl+, accelerator) asks the renderer to
-  // open the Settings dialog.
   Menu.setApplicationMenu(buildApplicationMenu(() => mainWindow))
+
+  // Schedule periodic background feed updates (respecting periodicUpdateMinutes).
+  appContext.startPeriodicUpdates(() => {
+    if (appContext) {
+      void runUpdateSweep(appContext).catch(() => undefined)
+    }
+  })
 
   // Check for new episodes once the window is visible, so startup is not
   // blocked by a large library's worth of feed requests.
@@ -89,6 +108,7 @@ function start(): void {
       const decision = await authorizeLocalFile({
         filePath: episode.file_path,
         downloadDir: appContext.getDownloadDir(),
+        allowedDirs: appContext.getAllowedDownloadDirs(),
         imported: episode.is_imported === 1
       })
       if (!decision.ok) {
@@ -124,4 +144,10 @@ bindSingleInstance({
   onWindowAllClosed: () => {
     if (process.platform !== 'darwin') app.quit()
   }
+})
+
+app.on('will-quit', () => {
+  appContext?.stopPeriodicUpdates()
+  appContext?.downloads.pauseAll()
+  closeDb()
 })

@@ -162,4 +162,33 @@ describe('Importer service', () => {
     expect(isSupportedAudio(repaired.file_path!)).toBe(true)
     expect(episodes.listForPodcast(podcast!.id)).toHaveLength(1)
   })
+
+  it('refreshes podcast episodeCount after importing legacy files', async () => {
+    vi.spyOn(fsHelpers, 'listFilesRecursive').mockResolvedValue([
+      '/legacy/History Show/ep1.mp3',
+      '/legacy/History Show/ep2.mp3'
+    ])
+    vi.spyOn(fsHelpers, 'fileSize').mockResolvedValue(2048)
+    vi.mocked(parseFile)
+      .mockResolvedValueOnce({
+        common: { title: 'Episode 1', album: 'History Show', year: 2020 },
+        format: { duration: 180 }
+      } as any)
+      .mockResolvedValueOnce({
+        common: { title: 'Episode 2', album: 'History Show', year: 2021 },
+        format: { duration: 240 }
+      } as any)
+
+    const result = await importer.run(['/legacy'])
+    expect(result.filesAdded).toBe(2)
+
+    const importedPodcast = podcasts.list(true).find((p) => p.title === 'History Show')
+    expect(importedPodcast).toBeDefined()
+
+    const fresh = podcasts.getById(importedPodcast!.id)!
+    expect(fresh.episodeCount).toBe(2)
+    expect(fresh.unplayedCount).toBe(2)
+    // A year-only tag is stored as noon UTC on January 1, not local midnight.
+    expect(fresh.lastEpisodeAt).toBe(Date.UTC(2021, 0, 1, 12))
+  })
 })

@@ -7,6 +7,8 @@ import { AUDIO_MIME_TYPES, SUPPORTED_AUDIO_EXTENSIONS } from '@shared/constants'
 export interface LocalMediaRequest {
   filePath: string | null
   downloadDir: string
+  /** Additional previously used download directories that remain authorized. */
+  allowedDirs?: string[]
   /** Imported library files may live outside the download directory. */
   imported: boolean
 }
@@ -84,14 +86,18 @@ export async function authorizeLocalFile(input: LocalMediaRequest): Promise<Loca
 
   if (input.imported) return { ok: true, path: resolved }
 
-  let root: string
-  try {
-    root = await realpath(input.downloadDir)
-  } catch {
-    return { ok: false, status: 403 }
+  const candidateDirs = Array.from(
+    new Set([input.downloadDir, ...(input.allowedDirs ?? [])].filter(Boolean))
+  )
+  for (const dir of candidateDirs) {
+    try {
+      const root = await realpath(dir)
+      if (isPathInside(root, resolved)) return { ok: true, path: resolved }
+    } catch {
+      // Ignore directories that no longer exist on disk.
+    }
   }
-  if (!isPathInside(root, resolved)) return { ok: false, status: 403 }
-  return { ok: true, path: resolved }
+  return { ok: false, status: 403 }
 }
 
 /** Streams an already-authorized local file, including HTTP range requests. */

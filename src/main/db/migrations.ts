@@ -256,5 +256,12 @@ CREATE INDEX IF NOT EXISTS idx_podcast_folders_podcast ON podcast_folders(podcas
 -- 'day', 'month', or 'year'. Null on rows written before this column existed.
 ALTER TABLE episodes ADD COLUMN release_precision TEXT;
 `
+  },
+  {
+    version: '008_favorites',
+    sql: `
+ALTER TABLE episodes ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS idx_episodes_favorite ON episodes(favorite);
+`
   }
 ]

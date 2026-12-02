@@ -93,7 +93,9 @@ describe('podcast folder migration', () => {
 
     expect(db.prepare('SELECT * FROM podcasts ORDER BY id').all()).toEqual(podcastsBefore)
     const episodesAfter = db.prepare('SELECT * FROM episodes').all() as Record<string, unknown>[]
-    expect(episodesAfter.map(({ release_precision: _precision, ...row }) => row)).toEqual(episodesBefore)
+    expect(
+      episodesAfter.map(({ release_precision: _precision, favorite: _favorite, ...row }) => row)
+    ).toEqual(episodesBefore)
     expect(episodesAfter.every((row) => row.release_precision == null)).toBe(true)
     const feedUrl = db
       .prepare('SELECT "notnull" AS required FROM pragma_table_info(\'podcasts\') WHERE name = \'feed_url\'')

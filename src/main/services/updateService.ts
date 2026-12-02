@@ -60,6 +60,8 @@ export class UpdateService {
 
     try {
       const all = this.deps.podcasts.list(true)
+      // Local shows have no feed. They still need a folder scan, so they stay
+      // in the sweep. checkOne skips the network unless the URL is http(s).
       const targets = podcastId
         ? all.filter((p) => p.id === podcastId)
         : all.filter((p) => p.isActive)

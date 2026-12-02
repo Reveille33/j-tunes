@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from 'react'
 import { usePlayerStore } from '../state/playerStore'
 import { useUiStore } from '../state/uiStore'
 import { useEpisodeStore } from '../state/episodeStore'
+import { useQueueStore } from '../state/queueStore'
 import { playbackErrorMessage } from '@shared/playbackError'
 import {
   PLAYBACK_SPEEDS,
@@ -11,16 +12,28 @@ import {
 } from '@shared/constants'
 import type { Episode } from '@shared/types'
 
+interface VoiceBoostGraph {
+  audio: HTMLAudioElement
+  ctx: AudioContext
+  source: MediaElementAudioSourceNode
+  compressor: DynamicsCompressorNode
+  gain: GainNode
+  boosted: boolean
+}
+
 /**
  * Drives the persistent `<audio>` element.
  *
  * Handles loading a source, remembering the last playback position (both in
- * memory and in the database), the 30 second skip buttons and the playback
- * speed presets.
+ * memory and in the database), skip controls, playback speed presets,
+ * Web Audio voice boost, chapters loading, and OS MediaSession integration.
  */
 export function usePlayer(
   audio: HTMLAudioElement | null,
-  options: { onEnded?: (episodeId: number) => void } = {}
+  options: {
+    onEnded?: (episodeId: number) => void
+    onNextTrack?: (episodeId: number) => void
+  } = {}
 ): {
   playEpisode: (episode: Episode) => Promise<void>
   togglePlay: () => void
@@ -30,18 +43,160 @@ export function usePlayer(
   setVolume: (volume: number) => void
   toggleMute: () => void
   seek: (position: number) => void
+  stopIfPodcast: (podcastId: number) => void
+  setVoiceBoost: (enabled: boolean) => void
 } {
   const episodeIdRef = useRef<number | null>(null)
   const saveTimer = useRef<number | null>(null)
   const autoMarkedRef = useRef(false)
+  const audioGraphRef = useRef<VoiceBoostGraph | null>(null)
+  const playEpisodeRef = useRef<(episode: Episode) => Promise<void>>(async () => undefined)
   const onEnded = options.onEnded
+  const onNextTrack = options.onNextTrack
+
+  const episodeId = usePlayerStore((s) => s.episodeId)
+  const episodeTitle = usePlayerStore((s) => s.episodeTitle)
+  const podcastTitle = usePlayerStore((s) => s.podcastTitle)
+  const artworkUrl = usePlayerStore((s) => s.artworkUrl)
+  const playing = usePlayerStore((s) => s.playing)
+  const rate = usePlayerStore((s) => s.rate)
+  const volume = usePlayerStore((s) => s.volume)
+  const voiceBoost = usePlayerStore((s) => s.voiceBoost)
+
+  /** Updates OS MediaSession position state safely when duration is finite. */
+  const updatePositionState = useCallback(() => {
+    if (!audio || !('mediaSession' in navigator) || !navigator.mediaSession.setPositionState) {
+      return
+    }
+    const duration = audio.duration
+    const position = audio.currentTime
+    if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(position)) {
+      return
+    }
+    try {
+      navigator.mediaSession.setPositionState({
+        duration,
+        playbackRate: audio.playbackRate || 1,
+        position: Math.max(0, Math.min(position, duration))
+      })
+    } catch {
+      // Ignore transient invalid states while loading or seeking.
+    }
+  }, [audio])
+
+  /** Lazily wires Web Audio compressor + gain for Voice Boost. */
+  const applyVoiceBoost = useCallback(
+    (enabled: boolean) => {
+      if (!audio) return
+
+      const existing = audioGraphRef.current
+      if (!enabled) {
+        if (existing && existing.audio === audio && existing.boosted) {
+          try {
+            existing.source.disconnect()
+            existing.compressor.disconnect()
+            existing.gain.disconnect()
+            existing.gain.gain.value = 1.0
+            existing.source.connect(existing.gain)
+            existing.gain.connect(existing.ctx.destination)
+            existing.boosted = false
+          } catch {
+            // Keep playback unaffected if disconnection fails.
+          }
+        }
+        return
+      }
+
+      try {
+        let graph = existing && existing.audio === audio ? existing : null
+        if (!graph) {
+          const ctx = new AudioContext()
+          const source = ctx.createMediaElementSource(audio)
+          const compressor = ctx.createDynamicsCompressor()
+          compressor.threshold.value = -24
+          compressor.knee.value = 18
+          compressor.ratio.value = 4
+          compressor.attack.value = 0.003
+          compressor.release.value = 0.25
+
+          const gain = ctx.createGain()
+          gain.gain.value = 1.35
+
+          source.connect(compressor)
+          compressor.connect(gain)
+          gain.connect(ctx.destination)
+
+          graph = { audio, ctx, source, compressor, gain, boosted: true }
+          audioGraphRef.current = graph
+        } else if (!graph.boosted) {
+          graph.source.disconnect()
+          graph.compressor.disconnect()
+          graph.gain.disconnect()
+          graph.gain.gain.value = 1.35
+          graph.source.connect(graph.compressor)
+          graph.compressor.connect(graph.gain)
+          graph.gain.connect(graph.ctx.destination)
+          graph.boosted = true
+        }
+
+        if (graph.ctx.state === 'suspended') {
+          void graph.ctx.resume().catch(() => undefined)
+        }
+      } catch {
+        // Remote streams without CORS headers or restricted AudioContext states
+        // should never break playback.
+      }
+    },
+    [audio]
+  )
+
+  // Clean up Web Audio context on unmount or audio element replacement.
+  useEffect(() => {
+    return () => {
+      const graph = audioGraphRef.current
+      if (graph) {
+        audioGraphRef.current = null
+        void graph.ctx.close().catch(() => undefined)
+      }
+    }
+  }, [audio])
+
+  // Keep audio element synced whenever rate, volume, or voiceBoost change in store
+  // (e.g., when defaults are loaded or modified in Settings).
+  useEffect(() => {
+    if (!audio) return
+    audio.playbackRate = rate
+    updatePositionState()
+  }, [audio, rate, updatePositionState])
+
+  useEffect(() => {
+    if (!audio) return
+    audio.volume = volume
+    if (volume === 0) {
+      audio.muted = true
+      if (!usePlayerStore.getState().muted) {
+        usePlayerStore.getState().setMuted(true)
+      }
+    } else if (audio.muted) {
+      audio.muted = false
+      if (usePlayerStore.getState().muted) {
+        usePlayerStore.getState().setMuted(false)
+      }
+    }
+  }, [audio, volume])
+
+  useEffect(() => {
+    applyVoiceBoost(voiceBoost)
+  }, [voiceBoost, applyVoiceBoost])
 
   /** Persists the current position for the episode being played. */
   const savePosition = useCallback(() => {
     if (!audio) return
     const id = episodeIdRef.current
     if (id === null) return
-    void window.api.savePlaybackPosition(id, audio.currentTime, audio.duration || 0)
+    const position = audio.currentTime
+    useEpisodeStore.getState().patchEpisode(id, { playPosition: position })
+    void window.api.savePlaybackPosition(id, position, audio.duration || 0)
   }, [audio])
 
   // Keep the store in step with the element's actual playback state.
@@ -72,15 +227,13 @@ export function usePlayer(
         void window.api.savePlaybackPosition(id, position, duration).then(() => {
           void window.api.setPlayed(id, true)
         })
-        const current = useEpisodeStore.getState().episodes.find((e) => e.id === id)
-        if (current && !current.played) {
-          useEpisodeStore.getState().updateEpisode({ ...current, played: true })
-        }
+        useEpisodeStore.getState().patchEpisode(id, { played: true })
       }
     }
     const onDurationChange = () => {
       if (Number.isFinite(audio.duration) && audio.duration > 0) {
         store.setDuration(audio.duration)
+        updatePositionState()
       }
     }
     const onProgress = () => {
@@ -88,8 +241,17 @@ export function usePlayer(
         store.setBuffered(audio.buffered.end(audio.buffered.length - 1))
       }
     }
-    const onPlay = () => store.setPlaying(true)
-    const onPause = () => store.setPlaying(false)
+    const onPlay = () => {
+      store.setPlaying(true)
+      if (audioGraphRef.current?.ctx.state === 'suspended') {
+        void audioGraphRef.current.ctx.resume().catch(() => undefined)
+      }
+      updatePositionState()
+    }
+    const onPause = () => {
+      store.setPlaying(false)
+      updatePositionState()
+    }
     const onWaiting = () => store.setLoading(true)
     const onPlaying = () => store.setLoading(false)
     const onError = () => {
@@ -130,14 +292,16 @@ export function usePlayer(
       audio.removeEventListener('ended', onEndedHandler)
       audio.removeEventListener('error', onError)
     }
-  }, [audio, savePosition, onEnded])
-
+  }, [audio, savePosition, onEnded, updatePositionState])
 
   // Flush the position regularly while playing, and when the app closes.
   useEffect(() => {
     if (saveTimer.current !== null) window.clearInterval(saveTimer.current)
     saveTimer.current = window.setInterval(() => {
-      if (audio && !audio.paused) savePosition()
+      if (audio && !audio.paused) {
+        savePosition()
+        updatePositionState()
+      }
     }, POSITION_SAVE_INTERVAL_MS)
 
     const onBeforeUnload = () => savePosition()
@@ -147,7 +311,7 @@ export function usePlayer(
       if (saveTimer.current !== null) window.clearInterval(saveTimer.current)
       window.removeEventListener('beforeunload', onBeforeUnload)
     }
-  }, [audio, savePosition])
+  }, [audio, savePosition, updatePositionState])
 
   // Sleep timer: pause playback once the deadline passes.
   useEffect(() => {
@@ -164,10 +328,29 @@ export function usePlayer(
     return () => window.clearInterval(timer)
   }, [audio, savePosition])
 
-  /** Loads an episode and starts playback. */
+  const togglePlay = useCallback(() => {
+    if (!audio) return
+    if (audio.paused) {
+      if (audioGraphRef.current?.ctx.state === 'suspended') {
+        void audioGraphRef.current.ctx.resume().catch(() => undefined)
+      }
+      void audio.play().catch(() => undefined)
+    } else {
+      audio.pause()
+      savePosition()
+    }
+  }, [audio, savePosition])
+
+  /** Loads an episode and starts playback (or toggles play if already loaded). */
   const playEpisode = useCallback(
     async (episode: Episode) => {
       if (!audio) return
+
+      // Clicking the already-loaded episode toggles play/pause instead of reloading.
+      if (episodeIdRef.current === episode.id && audio.src && !audio.error) {
+        togglePlay()
+        return
+      }
 
       const player = usePlayerStore.getState()
 
@@ -176,11 +359,27 @@ export function usePlayer(
         savePosition()
       }
 
-      player.setEpisode(episode.id, episode.title, episode.podcastTitle)
+      player.setEpisode(
+        episode.id,
+        episode.title,
+        episode.podcastTitle,
+        episode.podcastId,
+        episode.artworkUrl ?? episode.podcastArtworkUrl
+      )
       player.setLoading(true)
       player.setError(null)
       episodeIdRef.current = episode.id
       autoMarkedRef.current = false
+
+      // Load chapters asynchronously without blocking playback startup.
+      void window.api
+        .getChapters(episode.id)
+        .then((chapters) => {
+          if (episodeIdRef.current === episode.id) {
+            usePlayerStore.getState().setChapters(chapters)
+          }
+        })
+        .catch(() => undefined)
 
       try {
         const source = await window.api.getMediaSource(episode.id)
@@ -188,37 +387,46 @@ export function usePlayer(
         // The user may have selected a different episode while loading.
         if (usePlayerStore.getState().episodeId !== episode.id) return
 
+        const currentPlayer = usePlayerStore.getState()
+        currentPlayer.setStreaming(source.streaming)
+
         if (source.duration && source.duration > 0) {
-          player.setDuration(source.duration)
+          currentPlayer.setDuration(source.duration)
         }
 
         audio.src = source.url
-        audio.playbackRate = player.rate
-        audio.volume = player.volume
+        audio.playbackRate = currentPlayer.rate
+        audio.volume = currentPlayer.volume
 
-        // Resume from the last known position when it makes sense.
-        const stored = episode.playPosition
+        // Resume from the fresh DB position when it makes sense.
+        const stored = source.playPosition ?? episode.playPosition
         const nearEnd = source.duration !== null && stored > source.duration - RESUME_TAIL_SECONDS
         const shouldResume = stored > RESUME_MIN_SECONDS && !nearEnd
 
         if (shouldResume) {
           if (audio.readyState >= 1) {
             audio.currentTime = stored
-            player.setPosition(stored)
+            currentPlayer.setPosition(stored)
           } else {
             const onLoaded = () => {
               if (episodeIdRef.current === episode.id) {
                 audio.currentTime = stored
-                player.setPosition(stored)
+                usePlayerStore.getState().setPosition(stored)
+                updatePositionState()
               }
             }
             audio.addEventListener('loadedmetadata', onLoaded, { once: true })
           }
         }
 
+        if (audioGraphRef.current?.ctx.state === 'suspended') {
+          void audioGraphRef.current.ctx.resume().catch(() => undefined)
+        }
+
         await audio.play()
-        audio.playbackRate = player.rate
-        player.setPlaying(true)
+        audio.playbackRate = usePlayerStore.getState().rate
+        usePlayerStore.getState().setPlaying(true)
+        updatePositionState()
       } catch (error) {
         const message = (error as Error).message
         usePlayerStore.getState().setError(message)
@@ -228,26 +436,20 @@ export function usePlayer(
         usePlayerStore.getState().setLoading(false)
       }
     },
-    [audio, savePosition]
+    [audio, savePosition, togglePlay, updatePositionState]
   )
 
-  const togglePlay = useCallback(() => {
-    if (!audio) return
-    if (audio.paused) {
-      void audio.play().catch(() => undefined)
-    } else {
-      audio.pause()
-      savePosition()
-    }
-  }, [audio, savePosition])
+  playEpisodeRef.current = playEpisode
 
   const skip = useCallback(
     (seconds: number) => {
       if (!audio) return
       const target = audio.currentTime + seconds
       audio.currentTime = Math.max(0, Math.min(target, audio.duration || target))
+      usePlayerStore.getState().setPosition(audio.currentTime)
+      updatePositionState()
     },
-    [audio]
+    [audio, updatePositionState]
   )
 
   const setRate = useCallback(
@@ -282,7 +484,9 @@ export function usePlayer(
         audio.volume = clamped
         audio.muted = clamped === 0
       }
-      usePlayerStore.getState().setVolume(clamped)
+      const store = usePlayerStore.getState()
+      store.setVolume(clamped)
+      store.setMuted(clamped === 0)
       void window.api.setSetting('defaultVolume', clamped)
     },
     [audio]
@@ -303,9 +507,132 @@ export function usePlayer(
           : usePlayerStore.getState().duration || position
       audio.currentTime = Math.max(0, Math.min(position, maxDuration))
       usePlayerStore.getState().setPosition(audio.currentTime)
+      updatePositionState()
+    },
+    [audio, updatePositionState]
+  )
+
+  /** Stops and resets the player if the current episode belongs to the given podcast. */
+  const stopIfPodcast = useCallback(
+    (podcastId: number) => {
+      if (usePlayerStore.getState().podcastId !== podcastId) return
+      if (audio) {
+        audio.pause()
+        audio.removeAttribute('src')
+        audio.load()
+      }
+      episodeIdRef.current = null
+      autoMarkedRef.current = false
+      usePlayerStore.getState().reset()
     },
     [audio]
   )
 
-  return { playEpisode, togglePlay, skip, setRate, cycleRate, setVolume, toggleMute, seek }
+  const setVoiceBoost = useCallback((enabled: boolean) => {
+    usePlayerStore.getState().setVoiceBoost(enabled)
+    void window.api.setSetting('voiceBoost', enabled)
+  }, [])
+
+  // Sync OS MediaSession metadata and playback state.
+  useEffect(() => {
+    if (!('mediaSession' in navigator)) return
+    if (episodeId === null) {
+      navigator.mediaSession.metadata = null
+      navigator.mediaSession.playbackState = 'none'
+      return
+    }
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: episodeTitle,
+        artist: podcastTitle,
+        artwork: artworkUrl ? [{ src: artworkUrl }] : []
+      })
+    } catch {
+      // Ignore malformed artwork URLs or unsupported environments.
+    }
+    navigator.mediaSession.playbackState = playing ? 'playing' : 'paused'
+  }, [episodeId, episodeTitle, podcastTitle, artworkUrl, playing])
+
+  // Wire OS MediaSession hardware/notification controls.
+  useEffect(() => {
+    if (!audio || !('mediaSession' in navigator)) return
+
+    const ms = navigator.mediaSession
+    const setHandler = (
+      action: MediaSessionAction,
+      handler: MediaSessionActionHandler | null
+    ): void => {
+      try {
+        ms.setActionHandler(action, handler)
+      } catch {
+        // Some platforms don't support every action.
+      }
+    }
+
+    setHandler('play', () => {
+      if (audio.paused) {
+        if (audioGraphRef.current?.ctx.state === 'suspended') {
+          void audioGraphRef.current.ctx.resume().catch(() => undefined)
+        }
+        void audio.play().catch(() => undefined)
+      }
+    })
+    setHandler('pause', () => {
+      if (!audio.paused) {
+        audio.pause()
+        savePosition()
+      }
+    })
+    setHandler('seekbackward', (details) => {
+      const offset = details.seekOffset || usePlayerStore.getState().skipBackSecs
+      skip(-offset)
+    })
+    setHandler('seekforward', (details) => {
+      const offset = details.seekOffset || usePlayerStore.getState().skipForwardSecs
+      skip(offset)
+    })
+    setHandler('seekto', (details) => {
+      if (typeof details.seekTime === 'number') {
+        seek(details.seekTime)
+      }
+    })
+    setHandler('nexttrack', () => {
+      const id = episodeIdRef.current
+      if (id === null) return
+      if (onNextTrack) {
+        onNextTrack(id)
+        return
+      }
+      savePosition()
+      void window.api
+        .autoAdvance(id)
+        .then((next) => {
+          void useQueueStore.getState().load()
+          if (next) void playEpisodeRef.current(next)
+        })
+        .catch(() => undefined)
+    })
+
+    return () => {
+      setHandler('play', null)
+      setHandler('pause', null)
+      setHandler('seekbackward', null)
+      setHandler('seekforward', null)
+      setHandler('seekto', null)
+      setHandler('nexttrack', null)
+    }
+  }, [audio, savePosition, skip, seek, onNextTrack])
+
+  return {
+    playEpisode,
+    togglePlay,
+    skip,
+    setRate,
+    cycleRate,
+    setVolume,
+    toggleMute,
+    seek,
+    stopIfPodcast,
+    setVoiceBoost
+  }
 }

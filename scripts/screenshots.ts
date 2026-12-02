@@ -47,31 +47,31 @@ async function main(): Promise<void> {
       const win = BrowserWindow.getAllWindows()[0]
       win?.setContentSize(1280, 800)
     })
-    await page.getByText('Lantern Hours', { exact: true }).first().waitFor({ timeout: 20_000 })
+    await page.getByText('Hill-Man Morning Show', { exact: true }).first().waitFor({ timeout: 20_000 })
     await pause(400)
 
     await shot(page, 'library.png')
 
-    const search = page.getByRole('searchbox', { name: 'Search episodes' })
-    await search.fill('orchard')
-    await page.getByText('Glass Orchard', { exact: true }).first().waitFor()
+    const search = page.getByRole('textbox', { name: 'Search episodes' })
+    await search.fill('goodbye')
+    await page.getByText('This Is Goodbye', { exact: true }).first().waitFor()
     await pause(200)
     await shot(page, 'search.png')
     await search.fill('')
     await page.getByText('Wire Shed', { exact: true }).first().waitFor()
 
-    await page.getByRole('button', { name: 'Play Glass Orchard' }).click()
-    await page.locator('.player-title', { hasText: 'Glass Orchard' }).waitFor()
+    await page.getByRole('button', { name: 'Play This Is Goodbye' }).click()
+    await page.locator('.player-title', { hasText: 'This Is Goodbye' }).waitFor()
     const playerError = page.locator('.player-error')
     if (await playerError.count()) {
       throw new Error(`Player failed: ${await playerError.innerText()}`)
     }
     await page.getByRole('button', { name: 'Chapters' }).click()
-    await page.getByText('What the lantern shows').waitFor()
+    await page.getByText('Sign-off').waitFor()
     await pause(200)
     await shot(page, 'player.png')
     await page.getByRole('button', { name: 'Chapters' }).click()
-    await page.getByText('What the lantern shows').waitFor({ state: 'hidden' })
+    await page.getByText('Sign-off').waitFor({ state: 'hidden' })
 
     await page.getByRole('button', { name: 'Listening Stats' }).click()
     await page.getByRole('heading', { name: 'Listening stats' }).waitFor()

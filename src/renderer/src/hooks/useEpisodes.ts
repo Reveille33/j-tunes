@@ -8,17 +8,20 @@ import type { EpisodeQuery } from '@shared/types'
 /**
  * Loads episodes for the current filters, sort and search term.
  *
- * The search term is debounced so typing does not fire a query per
- * keystroke, and results are fetched in pages so a 50k-episode library
- * never sends more than the renderer can hold.
+ * Text search terms are debounced so typing does not fire a query per
+ * keystroke, while tab, podcast, year, scope, and sort changes run immediately.
+ * Results are fetched in pages so a 50k-episode library never sends more than
+ * the renderer can hold.
  */
 export function useEpisodes(): {
   refresh: () => Promise<void>
   loadMore: () => Promise<void>
 } {
   const searchTerm = useUiStore((s) => s.searchTerm)
+  const searchScope = useUiStore((s) => s.searchScope)
   const sortBy = useUiStore((s) => s.sortBy)
   const direction = useUiStore((s) => s.direction)
+  const userPickedSortWhileSearching = useUiStore((s) => s.userPickedSortWhileSearching)
   const viewFilter = useUiStore((s) => s.viewFilter)
   const year = useUiStore((s) => s.year)
   const descriptionTerm = useUiStore((s) => s.descriptionTerm)
@@ -26,30 +29,41 @@ export function useEpisodes(): {
 
   const requestId = useRef(0)
   const loadId = useRef(0)
+  const prevTextRef = useRef({ searchTerm, descriptionTerm })
 
   const buildQuery = useCallback(
-    (offset: number): EpisodeQuery => ({
-      filters: {
-        text: searchTerm.trim() || null,
-        podcastId: selectedPodcastId,
-        year,
-        played: viewFilter === 'unplayed' ? false : null,
-        downloadState: viewFilter === 'downloaded' ? 'done' : null,
-        descriptionTerm: descriptionTerm.trim() || null
-      },
-      sortBy: searchTerm.trim() ? 'relevance' : sortBy,
-      direction,
-      limit: PAGE_SIZE,
-      offset
-    }),
+    (offset: number): EpisodeQuery => {
+      const trimmedSearch = searchTerm.trim()
+      const effectiveSortBy =
+        trimmedSearch && !userPickedSortWhileSearching ? 'relevance' : sortBy
+
+      return {
+        filters: {
+          text: trimmedSearch || null,
+          searchScope: trimmedSearch ? searchScope : null,
+          podcastId: selectedPodcastId,
+          year,
+          played: viewFilter === 'unplayed' ? false : null,
+          downloadState: viewFilter === 'downloaded' ? 'done' : null,
+          favorite: viewFilter === 'favorites' ? true : null,
+          descriptionTerm: descriptionTerm.trim() || null
+        },
+        sortBy: effectiveSortBy,
+        direction,
+        limit: PAGE_SIZE,
+        offset
+      }
+    },
     [
       searchTerm,
+      searchScope,
       selectedPodcastId,
       year,
       viewFilter,
       descriptionTerm,
       sortBy,
-      direction
+      direction,
+      userPickedSortWhileSearching
     ]
   )
 
@@ -57,6 +71,7 @@ export function useEpisodes(): {
     const id = ++requestId.current
     const store = useEpisodeStore.getState()
     store.setLoading(true)
+    store.setLoadingMore(false)
 
     try {
       const page = await window.api.queryEpisodes(buildQuery(0))
@@ -96,13 +111,23 @@ export function useEpisodes(): {
     }
   }, [buildQuery])
 
-  // Re-query when the search term settles.
+  // Debounce text input changes; run tab, podcast, year, scope, and sort changes immediately.
   useEffect(() => {
-    const timer = setTimeout(() => {
-      void refresh()
-    }, SEARCH_DEBOUNCE_MS)
-    return () => clearTimeout(timer)
-  }, [refresh])
+    const textChanged =
+      prevTextRef.current.searchTerm !== searchTerm ||
+      prevTextRef.current.descriptionTerm !== descriptionTerm
+    prevTextRef.current = { searchTerm, descriptionTerm }
+
+    if (textChanged) {
+      const timer = setTimeout(() => {
+        void refresh()
+      }, SEARCH_DEBOUNCE_MS)
+      return () => clearTimeout(timer)
+    }
+
+    void refresh()
+    return undefined
+  }, [refresh, searchTerm, descriptionTerm])
 
   return { refresh, loadMore }
 }

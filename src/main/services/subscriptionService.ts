@@ -17,7 +17,8 @@ export interface SubscriptionDeps {
  */
 export async function subscribeToFeed(
   deps: SubscriptionDeps,
-  feedUrl: string
+  feedUrl: string,
+  options?: { autoDownload?: boolean }
 ): Promise<{ podcast: Podcast; newEpisodeIds: number[] }> {
   const canonical = canonicaliseFeedUrl(feedUrl)
 
@@ -39,7 +40,8 @@ export async function subscribeToFeed(
     artworkUrl: feed.artworkUrl,
     category: feed.category,
     language: feed.language,
-    link: feed.link
+    link: feed.link,
+    autoDownload: options?.autoDownload
   })
 
   deps.podcasts.updateMeta(podcast.id, {

@@ -12,6 +12,11 @@ export function registerQueueHandlers(ctx: AppContext): void {
     ctx.queue.add(episodeId)
   })
 
+  ipcMain.handle(IPC.QUEUE_ADD_NEXT, (_event, raw: unknown) => {
+    const { episodeId } = episodeIdSchema.parse(raw)
+    ctx.queue.addNext(episodeId)
+  })
+
   ipcMain.handle(IPC.QUEUE_ADD_MANY, (_event, raw: unknown) => {
     const { episodeIds } = queueAddManySchema.parse(raw)
     ctx.queue.addMany(episodeIds)

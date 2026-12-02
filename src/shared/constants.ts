@@ -3,7 +3,7 @@
 export const APP_NAME = 'j-Tunes'
 
 /** Playback speeds offered in the player menu. */
-export const PLAYBACK_SPEEDS = [1, 1.2, 1.5, 2] as const
+export const PLAYBACK_SPEEDS = [0.75, 1, 1.2, 1.25, 1.5, 1.75, 2, 2.5, 3] as const
 export type PlaybackSpeed = (typeof PLAYBACK_SPEEDS)[number]
 
 /** Skip amount, in seconds, for the player's forward/back buttons. */

@@ -10,7 +10,35 @@ export type DownloadState = 'none' | 'queued' | 'downloading' | 'paused' | 'done
 /** What to do with files on disk when they are removed. */
 export type FileAction = 'keep' | 'trash'
 
-export type Theme = 'dark' | 'light'
+export type Theme = 'dark' | 'light' | 'system'
+
+export type AutoDownloadOnSubscribe = 'none' | 'latest' | 'all'
+
+export type SearchScope = 'all' | 'title' | 'description' | 'file'
+
+export type MenuAction =
+  | 'add-podcast'
+  | 'check-updates'
+  | 'import-legacy'
+  | 'import-opml'
+  | 'export-opml'
+  | 'open-settings'
+  | 'open-stats'
+  | 'open-storage'
+  | 'open-palette'
+  | 'open-shortcuts'
+  | 'toggle-play'
+  | 'skip-back'
+  | 'skip-forward'
+  | 'toggle-descriptions'
+  | 'toggle-theme'
+  | 'toggle-voice-boost'
+  | 'view-all'
+  | 'view-unplayed'
+  | 'view-downloaded'
+  | 'view-favorites'
+  | 'toggle-queue'
+  | 'toggle-downloads'
 
 export type SortBy = 'release_date' | 'title' | 'duration' | 'podcast' | 'relevance'
 
@@ -34,6 +62,7 @@ export interface Podcast {
   lastError: string | null
   lastEpisodeAt: number | null
   episodeCount: number
+  unplayedCount: number
   subscribedAt: number
   autoDownload: boolean
   isActive: boolean
@@ -67,6 +96,18 @@ export interface Episode {
   played: boolean
   playPosition: number
   isImported: boolean
+  favorite: boolean
+}
+
+/** Full show-notes & file details loaded on demand for an episode. */
+export interface EpisodeDetails {
+  id: number
+  descriptionHtml: string | null
+  description: string | null
+  filePath: string | null
+  fileSize: number | null
+  chaptersUrl: string | null
+  isImported: boolean
 }
 
 export interface EpisodeQueryFilters {
@@ -79,6 +120,10 @@ export interface EpisodeQueryFilters {
   descriptionTerm?: string | null
   /** Free-text search across title, description and local filename. */
   text?: string | null
+  /** Restrict full-text search to a specific column. */
+  searchScope?: SearchScope | null
+  /** Filter by starred / favorite status. */
+  favorite?: boolean | null
 }
 
 export interface EpisodeQuery {
@@ -319,6 +364,8 @@ export interface MediaSource {
   fileName: string
   /** True when the episode is streamed from its remote URL rather than disk. */
   streaming: boolean
+  /** Fresh persisted resume position from the database, in seconds. */
+  playPosition: number
 }
 
 /** Storage used by downloaded episodes, grouped by podcast. */
@@ -357,6 +404,13 @@ export interface AppSettings {
   checkUpdatesOnStartup: boolean
   /** Show an OS notification when a sweep finds new episodes. */
   notifyOnNewEpisodes: boolean
+  skipBackSecs: number
+  skipForwardSecs: number
+  autoDownloadOnSubscribe: AutoDownloadOnSubscribe
+  autoDeletePlayed: boolean
+  periodicUpdateMinutes: number
+  voiceBoost: boolean
+  sidebarWidth: number
 }
 
 export interface UnsubscribeChoice {

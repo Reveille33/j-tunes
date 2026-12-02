@@ -76,7 +76,12 @@ interface MatchIndex {
   byTitle: Map<string, number>
   /** Normalised podcast title -> podcast id. */
   byPodcastName: Map<string, number>
+  /** Episode id -> podcast id, for refreshing counters after matching. */
+  episodePodcastId: Map<number, number>
 }
+
+const TAG_CONCURRENCY = 4
+const IMPORT_PROGRESS_THROTTLE_MS = 100
 
 /** Reads tags from an audio file, tolerating unreadable or malformed files. */
 export async function readTags(filePath: string): Promise<FileTags> {
@@ -145,11 +150,17 @@ export class Importer {
 
     const jobId = this.deps.jobs.create(paths[0] ?? 'import')
     const index = this.buildIndex()
+    const existingPaths = this.deps.episodes.listFilePaths()
+    const touchedPodcastIds = new Set<number>()
     let matched = 0
     let added = 0
     let skipped = 0
+    let lastReportAt = 0
 
-    const report = (currentFile: string | null) => {
+    const report = (currentFile: string | null, force = false) => {
+      const now = Date.now()
+      if (!force && now - lastReportAt < IMPORT_PROGRESS_THROTTLE_MS) return
+      lastReportAt = now
       this.deps.onProgress?.({
         jobId,
         filesSeen: files.length,
@@ -161,70 +172,95 @@ export class Importer {
       })
     }
 
-    for (const file of files) {
+    if (files.length > 0) {
+      report(files[0], true)
+    }
+
+    for (let i = 0; i < files.length; i += TAG_CONCURRENCY) {
       if (this.cancelled) break
-      report(file)
 
-      const tags = await readTags(file)
-      const release = await releaseDateForPath(file, tags)
-
-      // Already imported. A clearer date replaces a year-only placeholder
-      // without touching play state.
-      const existing = this.deps.episodes.findByFilePath(file)
-      if (existing) {
-        if (release) this.deps.episodes.upgradeReleaseDate(existing.id, release)
-        skipped += 1
-        continue
-      }
-
-      const size = await fileSize(file)
-      const title = tags.title || titleFromFileName(file)
-
-      // A previous import of this exact file may have stored the episode
-      // without a path. Repair that row before title-matching, so the file
-      // is not attached to a different episode.
-      if (this.deps.episodes.repairNullFilePath(`import:${file}`, file, size)) {
-        const repaired = this.deps.episodes.findByFilePath(file)
-        if (repaired && release) this.deps.episodes.upgradeReleaseDate(repaired.id, release)
-        matched += 1
-        continue
-      }
-
-      const matchedId = this.findMatch(title, tags, index)
-      if (matchedId !== null) {
-        this.deps.episodes.attachFile(matchedId, file, size, tags.duration)
-        if (release) this.deps.episodes.upgradeReleaseDate(matchedId, release)
-        this.consumeMatch(matchedId, title, tags, index)
-        matched += 1
-      } else {
-        const podcastId = this.ensurePodcastForFile(file, tags, index)
-        const newId = this.deps.episodes.insertImported({
-          podcastId,
-          guid: `import:${file}`,
-          title,
-          description: null,
-          descriptionHtml: null,
-          mediaUrl: null,
-          mediaType: null,
-          mediaLength: size,
-          durationSecs: tags.duration ? Math.round(tags.duration) : null,
-          releaseDate: release?.timestamp ?? null,
-          releasePrecision: release?.precision ?? null,
-          episodeNumber: null,
-          seasonNumber: null,
-          artworkUrl: null,
-          filePath: file,
-          fileSize: size
+      const batch = files.slice(i, i + TAG_CONCURRENCY)
+      // Read tags and file sizes with bounded concurrency. Already-imported
+      // files are still read so a clearer date can replace a year-only one.
+      const prepared = await Promise.all(
+        batch.map(async (file) => {
+          const [tags, size] = await Promise.all([readTags(file), fileSize(file)])
+          const release = await releaseDateForPath(file, tags)
+          return { file, tags, size, release, alreadyImported: existingPaths.has(file) }
         })
-        // Make the new row visible to later files in this same run.
-        const normalisedNew = normaliseTitle(title)
-        if (normalisedNew) {
-          if (!index.byTitle.has(normalisedNew)) index.byTitle.set(normalisedNew, newId)
-          const scoped = `${podcastId}\u0000${normalisedNew}`
-          if (!index.byPodcastTitle.has(scoped)) index.byPodcastTitle.set(scoped, newId)
+      )
+
+      for (const item of prepared) {
+        if (this.cancelled) break
+        report(item.file)
+
+        const { file, tags, size, release } = item
+        if (item.alreadyImported) {
+          const existing = this.deps.episodes.findByFilePath(file)
+          if (existing && release) this.deps.episodes.upgradeReleaseDate(existing.id, release)
+          skipped += 1
+          continue
         }
-        added += 1
+
+        const title = tags.title || titleFromFileName(file)
+
+        // A previous import of this exact file may have stored the episode
+        // without a path. Repair that row before title-matching, so the file
+        // is not attached to a different episode.
+        if (this.deps.episodes.repairNullFilePath(`import:${file}`, file, size)) {
+          const repaired = this.deps.episodes.findByFilePath(file)
+          if (repaired && release) this.deps.episodes.upgradeReleaseDate(repaired.id, release)
+          existingPaths.add(file)
+          matched += 1
+          continue
+        }
+
+        const matchedId = this.findMatch(title, tags, index)
+        if (matchedId !== null) {
+          this.deps.episodes.attachFile(matchedId, file, size, tags.duration)
+          if (release) this.deps.episodes.upgradeReleaseDate(matchedId, release)
+          this.consumeMatch(matchedId, title, tags, index)
+          existingPaths.add(file)
+          const pid = index.episodePodcastId.get(matchedId)
+          if (pid !== undefined) touchedPodcastIds.add(pid)
+          matched += 1
+        } else {
+          const podcastId = this.ensurePodcastForFile(file, tags, index)
+          const newId = this.deps.episodes.insertImported({
+            podcastId,
+            guid: `import:${file}`,
+            title,
+            description: null,
+            descriptionHtml: null,
+            mediaUrl: null,
+            mediaType: null,
+            mediaLength: size,
+            durationSecs: tags.duration ? Math.round(tags.duration) : null,
+            releaseDate: release?.timestamp ?? null,
+            releasePrecision: release?.precision ?? null,
+            episodeNumber: null,
+            seasonNumber: null,
+            artworkUrl: null,
+            filePath: file,
+            fileSize: size
+          })
+          existingPaths.add(file)
+          touchedPodcastIds.add(podcastId)
+          index.episodePodcastId.set(newId, podcastId)
+          // Make the new row visible to later files in this same run.
+          const normalisedNew = normaliseTitle(title)
+          if (normalisedNew) {
+            if (!index.byTitle.has(normalisedNew)) index.byTitle.set(normalisedNew, newId)
+            const scoped = `${podcastId}\u0000${normalisedNew}`
+            if (!index.byPodcastTitle.has(scoped)) index.byPodcastTitle.set(scoped, newId)
+          }
+          added += 1
+        }
       }
+    }
+
+    for (const podcastId of touchedPodcastIds) {
+      this.deps.podcasts.refreshCounters(podcastId)
     }
 
     const status = this.cancelled ? 'cancelled' : 'completed'
@@ -256,8 +292,10 @@ export class Importer {
   private buildIndex(): MatchIndex {
     const byPodcastTitle = new Map<string, number>()
     const byTitle = new Map<string, number>()
+    const episodePodcastId = new Map<number, number>()
 
     for (const row of this.deps.episodes.listForMatching()) {
+      episodePodcastId.set(row.id, row.podcastId)
       const normalised = normaliseTitle(row.title)
       if (!normalised) continue
       const scoped = `${row.podcastId}\u0000${normalised}`
@@ -270,7 +308,7 @@ export class Importer {
       byPodcastName.set(normaliseTitle(podcast.title), podcast.id)
     }
 
-    return { byPodcastTitle, byTitle, byPodcastName }
+    return { byPodcastTitle, byTitle, byPodcastName, episodePodcastId }
   }
 
   /**

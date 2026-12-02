@@ -54,18 +54,27 @@ export function registerPodcastHandlers(ctx: AppContext): void {
   )
 
   ipcMain.handle(IPC.PODCAST_SUBSCRIBE, async (_event, raw: unknown) => {
+    const settings = ctx.getSettings()
     const { feedUrl } = subscribeSchema.parse(raw)
-    const { podcast, newEpisodeIds } = await subscribeToFeed(ctx, feedUrl)
-
-    // Download only the newest episode. The update path still queues every
-    // episode that arrives later, using the same two flags.
-    queueNewestSubscribedEpisode({
-      podcast,
-      autoDownloadDefault: ctx.getSettings().autoDownloadDefault,
-      episodeIds: newEpisodeIds,
-      episodes: ctx.episodes,
-      enqueue: (id) => ctx.downloads.enqueue(id)
+    const { podcast, newEpisodeIds } = await subscribeToFeed(ctx, feedUrl, {
+      autoDownload: settings.autoDownloadDefault
     })
+
+    // "Latest" keeps the shipped behavior: the back catalog is stored, and
+    // only the newest episode is downloaded. "All" is an explicit choice.
+    if (newEpisodeIds.length > 0 && settings.autoDownloadOnSubscribe === 'all') {
+      if (settings.autoDownloadDefault && podcast.autoDownload) {
+        ctx.downloads.enqueueMany(newEpisodeIds)
+      }
+    } else if (settings.autoDownloadOnSubscribe === 'latest') {
+      queueNewestSubscribedEpisode({
+        podcast,
+        autoDownloadDefault: settings.autoDownloadDefault,
+        episodeIds: newEpisodeIds,
+        episodes: ctx.episodes,
+        enqueue: (id) => ctx.downloads.enqueue(id)
+      })
+    }
 
     return podcast
   })

@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach } from 'vitest'
 import { createServer, type Server } from 'node:http'
 import { once } from 'node:events'
 import { realpathSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MAX_FEED_BYTES } from '../src/shared/constants'
@@ -118,18 +118,61 @@ describe('media protocol authorization', () => {
   it('rejects a symlink inside the download directory that points outside it', async () => {
     const root = await tempDir()
     const downloadDir = join(root, 'downloads')
-    const outside = join(root, 'secret.mp3')
-    const link = join(downloadDir, 'episode.mp3')
+    const outsideDir = join(root, 'outside')
+    const outside = join(outsideDir, 'secret.mp3')
     await mkdir(downloadDir)
+    await mkdir(outsideDir)
     await writeFile(outside, 'nope')
-    await symlink(outside, link)
+
+    let escapedPath = join(downloadDir, 'episode.mp3')
+    try {
+      await symlink(outside, escapedPath)
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EPERM') throw err
+      // On Windows without Developer Mode, file symlinks require elevation,
+      // while directory junctions do not — test the same realpath escape guard.
+      const linkDir = join(downloadDir, 'escape-dir')
+      await symlink(outsideDir, linkDir, 'junction')
+      escapedPath = join(linkDir, 'secret.mp3')
+    }
 
     const decision = await authorizeLocalFile({
-      filePath: link,
+      filePath: escapedPath,
       downloadDir,
       imported: false
     })
     expect(decision).toEqual({ ok: false, status: 403 })
+  })
+
+  it('allows a file inside a configured allowedDirs entry while rejecting paths outside all allowed dirs', async () => {
+    const root = await tempDir()
+    const currentDir = join(root, 'downloads-new')
+    const previousDir = join(root, 'downloads-old')
+    const outsideDir = join(root, 'other')
+    const prevEpisode = join(previousDir, 'archived.mp3')
+    const outsideEpisode = join(outsideDir, 'stranger.mp3')
+    await mkdir(currentDir)
+    await mkdir(previousDir)
+    await mkdir(outsideDir)
+    await writeFile(prevEpisode, 'audio')
+    await writeFile(outsideEpisode, 'audio')
+
+    const allowed = await authorizeLocalFile({
+      filePath: prevEpisode,
+      downloadDir: currentDir,
+      allowedDirs: [previousDir],
+      imported: false
+    })
+    expect(allowed.ok).toBe(true)
+    if (allowed.ok) expect(allowed.path).toBe(await realpath(prevEpisode))
+
+    const rejected = await authorizeLocalFile({
+      filePath: outsideEpisode,
+      downloadDir: currentDir,
+      allowedDirs: [previousDir],
+      imported: false
+    })
+    expect(rejected).toEqual({ ok: false, status: 403 })
   })
 
   it('serves a file inside the download directory and an imported file outside it', async () => {

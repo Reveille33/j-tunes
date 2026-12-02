@@ -117,6 +117,26 @@ describe('queue, chapters, stats and bulk actions', () => {
     expect(queue.ids()).toEqual([ids[0]])
   })
 
+  it('inserts or moves an episode to position 1 with addNext', () => {
+    const { ids } = seed()
+    queue.add(ids[0])
+    queue.add(ids[1])
+    expect(queue.ids()).toEqual([ids[0], ids[1]])
+
+    // Inserting a new episode puts it at the head (position 1).
+    queue.addNext(ids[2])
+    expect(queue.ids()).toEqual([ids[2], ids[0], ids[1]])
+
+    // Calling addNext on an already-queued episode moves it to position 1 without duplicating.
+    queue.addNext(ids[1])
+    expect(queue.ids()).toEqual([ids[1], ids[2], ids[0]])
+
+    const head = db
+      .prepare('SELECT episode_id, position FROM play_queue ORDER BY position ASC LIMIT 1')
+      .get() as { episode_id: number; position: number }
+    expect(head).toEqual({ episode_id: ids[1], position: 1 })
+  })
+
   it('cascades queue rows away with the episode', () => {
     const { ids } = seed()
     queue.add(ids[0])
@@ -196,6 +216,55 @@ describe('queue, chapters, stats and bulk actions', () => {
     expect(episodes.nextUnplayedAfter(releaseOf(b), b, podcastId)).toBeNull()
   })
 
+  it('includes locally imported episodes (no media_url, has file_path) in nextUnplayedAfter older and wrap-around queries', () => {
+    const podcast = podcasts.create({ feedUrl: 'import://local-show', title: 'Local Show' })
+    const a = episodes.insertImported({
+      podcastId: podcast.id,
+      guid: 'import:/local/a.mp3',
+      title: 'Local A',
+      mediaUrl: null,
+      filePath: '/local/a.mp3',
+      fileSize: 1000,
+      releaseDate: new Date(2024, 0, 3).getTime()
+    })
+    const b = episodes.insertImported({
+      podcastId: podcast.id,
+      guid: 'import:/local/b.mp3',
+      title: 'Local B',
+      mediaUrl: null,
+      filePath: '/local/b.mp3',
+      fileSize: 1000,
+      releaseDate: new Date(2024, 0, 2).getTime()
+    })
+    const c = episodes.insertImported({
+      podcastId: podcast.id,
+      guid: 'import:/local/c.mp3',
+      title: 'Local C',
+      mediaUrl: null,
+      filePath: '/local/c.mp3',
+      fileSize: 1000,
+      releaseDate: new Date(2024, 0, 1).getTime()
+    })
+    // An unplayable episode with neither media_url nor file_path should be ignored.
+    episodes.insertMany(podcast.id, [
+      ep({
+        guid: 'unplayable',
+        title: 'No Media',
+        mediaUrl: null,
+        releaseDate: new Date(2024, 0, 4).getTime()
+      })
+    ])
+
+    const releaseOf = (id: number): number | null => episodes.getById(id)?.release_date ?? null
+
+    // Older query picks imported episode C.
+    expect(episodes.nextUnplayedAfter(releaseOf(b), b, podcast.id)).toBe(c)
+
+    // With C played, wrap-around query picks imported episode A (and skips unplayable).
+    episodes.setPlayed(c, true)
+    expect(episodes.nextUnplayedAfter(releaseOf(b), b, podcast.id)).toBe(a)
+  })
+
   it('lists partially played episodes for Continue Listening', () => {
     const { ids } = seed()
     episodes.setPlayPosition(ids[0], 300, 600)
@@ -269,5 +338,26 @@ describe('queue, chapters, stats and bulk actions', () => {
     expect(settings.getAll(DEFAULT_SETTINGS).notifyOnNewEpisodes).toBe(true)
     settings.set('notifyOnNewEpisodes', false)
     expect(settings.getAll(DEFAULT_SETTINGS).notifyOnNewEpisodes).toBe(false)
+  })
+
+  it('skips import:// legacy podcasts in UpdateService with 0 errors', async () => {
+    vi.mocked(fetchFeed).mockReset()
+    const legacy = podcasts.create({
+      feedUrl: 'import://old-radio-show',
+      title: 'Old Radio Show',
+      autoDownload: false
+    })
+
+    const service = new UpdateService({ podcasts, episodes })
+
+    // The show is still visited so its folders can be scanned, but the
+    // import:// URL is not fetched.
+    const allOutcome = await service.check()
+    expect(allOutcome).toEqual({ feeds: 1, added: 0, errors: 0 })
+    expect(fetchFeed).not.toHaveBeenCalled()
+
+    const singleOutcome = await service.check(legacy.id)
+    expect(singleOutcome).toEqual({ feeds: 1, added: 0, errors: 0 })
+    expect(fetchFeed).not.toHaveBeenCalled()
   })
 })

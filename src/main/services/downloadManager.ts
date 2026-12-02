@@ -20,6 +20,9 @@ export interface DownloadManagerDeps {
 
 interface QueueEntry {
   episodeId: number
+  podcastId: number
+  episodeTitle: string
+  podcastTitle: string
   mediaUrl: string
   /** Claimed at enqueue time and reused for the transfer, including resume. */
   destination: string
@@ -39,6 +42,7 @@ interface ClaimSource {
   media_url: string
   media_type: string | null
   podcast_id: number
+  podcast_title?: string
   media_length?: number | null
 }
 
@@ -127,6 +131,17 @@ export class DownloadManager {
     void this.drain()
   }
 
+  /** Queues a list of episodes, skipping any that cannot be downloaded. */
+  enqueueMany(episodeIds: number[]): void {
+    for (const id of episodeIds) {
+      try {
+        this.enqueue(id)
+      } catch {
+        // Skip episodes that cannot be queued (already done or missing media URL).
+      }
+    }
+  }
+
   /** Queues every episode of a podcast that is not already downloaded. */
   enqueuePodcast(podcastId: number): void {
     const episodes = this.deps.episodes.listForPodcast(podcastId)
@@ -153,6 +168,15 @@ export class DownloadManager {
     }
   }
 
+  /** Pauses every active or queued download. */
+  pauseAll(): void {
+    for (const entry of [...this.queue.values()]) {
+      if (entry.state === 'downloading' || entry.state === 'queued') {
+        this.pause(entry.episodeId)
+      }
+    }
+  }
+
   /** Resumes a paused or failed download from its partial file. */
   resume(episodeId: number): void {
     const entry = this.queue.get(episodeId)
@@ -162,6 +186,7 @@ export class DownloadManager {
       if (episode.download_state === 'done') return
       this.queue.set(episodeId, this.entryFor({ ...episode, media_url: episode.media_url }, 'queued'))
     } else {
+      entry.attempt += 1
       entry.state = 'queued'
       entry.error = null
     }
@@ -169,6 +194,15 @@ export class DownloadManager {
     this.deps.episodes.setDownloadState(episodeId, 'queued')
     this.emit(episodeId)
     void this.drain()
+  }
+
+  /** Resumes every paused download. */
+  resumeAll(): void {
+    for (const entry of [...this.queue.values()]) {
+      if (entry.state === 'paused') {
+        this.resume(entry.episodeId)
+      }
+    }
   }
 
   /**
@@ -192,6 +226,29 @@ export class DownloadManager {
 
     this.deps.episodes.setDownloadState(episodeId, 'none')
     this.emitState(episodeId, 'none', null)
+  }
+
+  /** Cancels every queued, active, paused, or failed download. */
+  cancelAll(): void {
+    for (const entry of [...this.queue.values()]) {
+      this.cancel(entry.episodeId)
+    }
+  }
+
+  /** Retries every failed download (in-memory queue and persisted error rows). */
+  retryFailed(): void {
+    const seen = new Set<number>()
+    for (const entry of [...this.queue.values()]) {
+      if (entry.state === 'error') {
+        seen.add(entry.episodeId)
+        this.resume(entry.episodeId)
+      }
+    }
+    for (const id of this.deps.episodes.listIdsByDownloadState('error')) {
+      if (!seen.has(id)) {
+        this.resume(id)
+      }
+    }
   }
 
   /**
@@ -234,8 +291,7 @@ export class DownloadManager {
   /** Cancels any queued or in-flight downloads for a podcast. */
   cancelPodcast(podcastId: number): void {
     for (const entry of [...this.queue.values()]) {
-      const episode = this.deps.episodes.getById(entry.episodeId)
-      if (episode?.podcast_id === podcastId) {
+      if (entry.podcastId === podcastId) {
         this.clearDownload(entry.episodeId)
       }
     }
@@ -255,9 +311,14 @@ export class DownloadManager {
   }
 
   private entryFor(episode: ClaimSource & { id: number }, state: DownloadState): QueueEntry {
-    const destination = this.claimDestination(episode)
+    const podcastTitle =
+      episode.podcast_title ?? this.deps.podcasts.getById(episode.podcast_id)?.title ?? 'Unknown'
+    const destination = this.claimDestination(episode, podcastTitle)
     return {
       episodeId: episode.id,
+      podcastId: episode.podcast_id,
+      episodeTitle: episode.title,
+      podcastTitle,
       mediaUrl: episode.media_url,
       destination,
       bytesDone: 0,
@@ -274,9 +335,8 @@ export class DownloadManager {
    * Claims a destination that is neither on disk nor already reserved.
    * The claim is synchronous, so concurrent enqueues cannot share a path.
    */
-  private claimDestination(episode: ClaimSource): string {
-    const podcast = this.deps.podcasts.getById(episode.podcast_id)
-    const dir = join(this.deps.getDownloadDir(), sanitiseFileName(podcast?.title ?? 'Unknown'))
+  private claimDestination(episode: ClaimSource, podcastTitle: string): string {
+    const dir = join(this.deps.getDownloadDir(), sanitiseFileName(podcastTitle))
     const fileName = `${sanitiseFileName(episode.title)}${resolveAudioExtension(episode.media_url, episode.media_type)}`
     const destination = reserveUniquePath(
       dir,
@@ -361,10 +421,11 @@ export class DownloadManager {
       this.deps.episodes.setFilePath(entry.episodeId, result.path, result.bytes)
       this.deps.episodes.setDownloadState(entry.episodeId, 'done')
       this.emit(entry.episodeId)
+      this.queue.delete(entry.episodeId)
     } catch (error) {
       const message = (error as Error).message
       const state = readDownloadState(entry)
-      if (entry.attempt !== attempt || state === 'paused' || state === 'none' || !this.queue.has(entry.episodeId)) {
+      if (entry.attempt !== attempt || state !== 'downloading' || !this.queue.has(entry.episodeId)) {
         if (state === 'paused' && entry.attempt === attempt) this.emit(entry.episodeId)
         return
       }
@@ -378,13 +439,11 @@ export class DownloadManager {
   }
 
   private toItem(entry: QueueEntry): DownloadQueueItem {
-    const episode = this.deps.episodes.getById(entry.episodeId)
-    const podcast = episode ? this.deps.podcasts.getById(episode.podcast_id) : null
     return {
       episodeId: entry.episodeId,
-      podcastId: episode?.podcast_id ?? 0,
-      episodeTitle: episode?.title ?? '',
-      podcastTitle: podcast?.title ?? '',
+      podcastId: entry.podcastId,
+      episodeTitle: entry.episodeTitle,
+      podcastTitle: entry.podcastTitle,
       state: entry.state,
       progress:
         entry.totalBytes && entry.totalBytes > 0 ? Math.min(entry.bytesDone / entry.totalBytes, 1) : 0,

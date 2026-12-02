@@ -9,6 +9,7 @@ import type {
   DeleteDownloadsRequest,
   DownloadQueueItem,
   Episode,
+  EpisodeDetails,
   EpisodePage,
   EpisodeQuery,
   FeedSearchResult,
@@ -19,6 +20,7 @@ import type {
   ItunesLibraryPreview,
   LibraryStats,
   MediaSource,
+  MenuAction,
   OperationResult,
   OpmlImportProgress,
   OpmlImportSummary,
@@ -50,6 +52,8 @@ function subscribe<T>(channel: string, callback: (payload: T) => void): () => vo
 }
 
 const api = {
+  platform: process.platform as string,
+
   // Podcasts
   listPodcasts: (includeInactive = false): Promise<Podcast[]> =>
     ipcRenderer.invoke(IPC.PODCASTS_LIST, includeInactive),
@@ -75,10 +79,14 @@ const api = {
   // Episodes
   queryEpisodes: (query: EpisodeQuery): Promise<EpisodePage> =>
     ipcRenderer.invoke(IPC.EPISODES_QUERY, query),
+  getEpisodeDetails: (episodeId: number): Promise<EpisodeDetails | null> =>
+    ipcRenderer.invoke(IPC.EPISODES_GET_DETAILS, { episodeId }),
   setPlayed: (episodeId: number, played: boolean): Promise<void> =>
     ipcRenderer.invoke(IPC.EPISODES_SET_PLAYED, { episodeId, played }),
   setPlayedMany: (request: BulkPlayedRequest): Promise<void> =>
     ipcRenderer.invoke(IPC.EPISODES_SET_PLAYED_MANY, request),
+  setFavorite: (episodeId: number, favorite: boolean): Promise<void> =>
+    ipcRenderer.invoke(IPC.EPISODES_SET_FAVORITE, { episodeId, favorite }),
   getChapters: (episodeId: number): Promise<Chapter[]> =>
     ipcRenderer.invoke(IPC.EPISODES_CHAPTERS, { episodeId }),
   listYears: (podcastId?: number | null): Promise<number[]> =>
@@ -91,6 +99,8 @@ const api = {
   listQueue: (): Promise<Episode[]> => ipcRenderer.invoke(IPC.QUEUE_LIST),
   addToQueue: (episodeId: number): Promise<void> =>
     ipcRenderer.invoke(IPC.QUEUE_ADD, { episodeId }),
+  addToQueueNext: (episodeId: number): Promise<void> =>
+    ipcRenderer.invoke(IPC.QUEUE_ADD_NEXT, { episodeId }),
   addManyToQueue: (episodeIds: number[]): Promise<void> =>
     ipcRenderer.invoke(IPC.QUEUE_ADD_MANY, { episodeIds }),
   removeFromQueue: (episodeId: number): Promise<void> =>
@@ -123,14 +133,20 @@ const api = {
   // Downloads
   enqueueDownload: (episodeId: number): Promise<void> =>
     ipcRenderer.invoke(IPC.DOWNLOADS_ENQUEUE, { episodeId }),
+  enqueueDownloads: (episodeIds: number[]): Promise<void> =>
+    ipcRenderer.invoke(IPC.DOWNLOADS_ENQUEUE_MANY, { episodeIds }),
   enqueuePodcastDownloads: (podcastId: number): Promise<void> =>
     ipcRenderer.invoke(IPC.DOWNLOADS_ENQUEUE_PODCAST, { podcastId }),
   pauseDownload: (episodeId: number): Promise<void> =>
     ipcRenderer.invoke(IPC.DOWNLOADS_PAUSE, { episodeId }),
+  pauseAllDownloads: (): Promise<void> => ipcRenderer.invoke(IPC.DOWNLOADS_PAUSE_ALL),
   resumeDownload: (episodeId: number): Promise<void> =>
     ipcRenderer.invoke(IPC.DOWNLOADS_RESUME, { episodeId }),
+  resumeAllDownloads: (): Promise<void> => ipcRenderer.invoke(IPC.DOWNLOADS_RESUME_ALL),
   cancelDownload: (episodeId: number): Promise<void> =>
     ipcRenderer.invoke(IPC.DOWNLOADS_CANCEL, { episodeId }),
+  cancelAllDownloads: (): Promise<void> => ipcRenderer.invoke(IPC.DOWNLOADS_CANCEL_ALL),
+  retryFailedDownloads: (): Promise<void> => ipcRenderer.invoke(IPC.DOWNLOADS_RETRY_FAILED),
   deleteDownload: (episodeId: number, fileAction: FileAction): Promise<OperationResult> =>
     ipcRenderer.invoke(IPC.DOWNLOADS_DELETE, { episodeId, fileAction }),
   redownloadEpisode: (episodeId: number): Promise<void> =>
@@ -139,6 +155,14 @@ const api = {
   listDownloaded: (): Promise<Episode[]> => ipcRenderer.invoke(IPC.DOWNLOADS_LIST_DONE),
   deleteDownloads: (request: DeleteDownloadsRequest): Promise<OperationResult> =>
     ipcRenderer.invoke(IPC.DOWNLOADS_DELETE_MANY, request),
+
+  // Shell helpers
+  revealEpisodeFile: (episodeId: number): Promise<OperationResult> =>
+    ipcRenderer.invoke(IPC.SHELL_REVEAL_FILE, { episodeId }),
+  openDownloadDir: (): Promise<OperationResult> =>
+    ipcRenderer.invoke(IPC.SHELL_OPEN_DOWNLOAD_DIR),
+  openExternal: (url: string): Promise<void> =>
+    ipcRenderer.invoke(IPC.SHELL_OPEN_EXTERNAL, { url }),
 
   // Library import
   pickFolder: (): Promise<string[]> => ipcRenderer.invoke(IPC.LIBRARY_PICK_FOLDER),
@@ -177,6 +201,7 @@ const api = {
   isMaximized: (): Promise<boolean> => ipcRenderer.invoke(IPC.WINDOW_IS_MAXIMIZED),
 
   // Event subscriptions
+  onUpdatesStarted: (cb: () => void) => subscribe<void>(IPC.UPDATES_STARTED, () => cb()),
   onUpdateProgress: (cb: (p: UpdateProgress) => void) => subscribe(IPC.UPDATES_PROGRESS, cb),
   onUpdatesCompleted: (cb: (p: { added: number; feeds: number; errors: number }) => void) =>
     subscribe(IPC.UPDATES_COMPLETED, cb),
@@ -189,6 +214,7 @@ const api = {
     subscribe(IPC.LIBRARY_OPML_PROGRESS, cb),
   onScanProgress: (cb: (p: ScanProgress) => void) => subscribe(IPC.SCAN_PROGRESS, cb),
   onSettingsOpen: (cb: () => void) => subscribe(IPC.APP_OPEN_SETTINGS, cb),
+  onMenuAction: (cb: (action: MenuAction) => void) => subscribe(IPC.APP_MENU_ACTION, cb)
 }
 
 export type JTunesApi = typeof api
