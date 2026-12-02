@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, nativeTheme, protocol } from 'electron'
+import { app, BrowserWindow, dialog, Menu, nativeTheme, protocol } from 'electron'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { AppContext } from './appContext'
@@ -9,6 +9,7 @@ import { buildApplicationMenu } from './menu'
 import { runUpdateSweep } from './ipc/updates.ipc'
 import { authorizeLocalFile, parseMediaEpisodeId, serveLocalFile } from './services/mediaAccess'
 import { bindSingleInstance } from './singleInstance'
+import { reportStartupFailure } from './startupError'
 
 // Screenshot runs point the app at a throwaway profile. Unset in normal use.
 const userDataOverride = process.env.JTUNES_USER_DATA
@@ -41,7 +42,23 @@ function focusExistingWindow(): void {
   mainWindow.focus()
 }
 
+function failStartup(error: unknown): void {
+  reportStartupFailure(error, {
+    log: (message) => console.error(message),
+    showErrorBox: (title, content) => dialog.showErrorBox(title, content),
+    exit: (code) => app.exit(code)
+  })
+}
+
 function bootstrap(): void {
+  try {
+    bootstrapApp()
+  } catch (error) {
+    failStartup(error)
+  }
+}
+
+function bootstrapApp(): void {
   if (!appContext) {
     appContext = new AppContext((channel, payload) => {
       if (mainWindow && !mainWindow.isDestroyed()) {
@@ -95,6 +112,14 @@ function bootstrap(): void {
 }
 
 function start(): void {
+  try {
+    startApp()
+  } catch (error) {
+    failStartup(error)
+  }
+}
+
+function startApp(): void {
   protocol.handle('media', async (request) => {
     try {
       const episodeId = parseMediaEpisodeId(request.url)

@@ -45,13 +45,51 @@ export function runMigrations(db: Db): void {
       if (isApplied.get(migration.version)) continue
 
       db.transaction(() => {
-        db.exec(migration.sql)
+        execMigration(db, migration.sql)
         record.run(migration.version, Date.now())
       })()
     }
   } finally {
     if (foreignKeys) db.pragma('foreign_keys = ON')
   }
+}
+
+/**
+ * ADD COLUMN is not idempotent in SQLite. A pre-merge build recorded
+ * 004_polish_features after adding episodes.favorite, so 008_favorites has
+ * to skip a column that is already there. Other ADD COLUMN steps get the
+ * same check. CREATE statements in the migrations already use IF NOT EXISTS.
+ */
+function execMigration(db: Db, sql: string): void {
+  const pending: string[] = []
+  const flush = (): void => {
+    const statement = pending.join('\n').trim()
+    pending.length = 0
+    if (statement) db.exec(statement)
+  }
+
+  for (const line of sql.split('\n')) {
+    const addColumn = line.match(/^\s*ALTER TABLE\s+(\w+)\s+ADD COLUMN\s+(\w+)\s+(.+?);?\s*$/i)
+    if (!addColumn) {
+      pending.push(line)
+      continue
+    }
+
+    flush()
+    const table = addColumn[1]
+    const column = addColumn[2]
+    const definition = addColumn[3]
+    if (!hasColumn(db, table, column)) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`)
+    }
+  }
+
+  flush()
+}
+
+function hasColumn(db: Db, table: string, column: string): boolean {
+  const rows = db.pragma(`table_info(${table})`) as Array<{ name: string }>
+  return rows.some((row) => row.name === column)
 }
 
 /** Opens (and memoises) the application database. */
