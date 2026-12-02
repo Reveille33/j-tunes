@@ -21,10 +21,14 @@ nsis:
   createDesktopShortcut: true
   shortcutName: j-Tunes
 mac:
-  # Unsigned on purpose. null skips the keychain lookup so packaging does not
-  # fail when no Apple Developer certificate is installed. A universal binary
-  # is not built: better-sqlite3 ships separate arm64 and x64 prebuilds.
-  identity: null
+  # Ad-hoc signature. identity null skipped signing, so the renamed app kept
+  # Electron's stale signature on Apple silicon and shipped the Intel binary
+  # with no signature at all. "-" does not use a Developer ID or notarization.
+  # hardenedRuntime is false because the default (true) plus an ad-hoc
+  # signature rejects Electron's frameworks and better-sqlite3.
+  # A universal binary is not built: better-sqlite3 ships separate prebuilds.
+  identity: "-"
+  hardenedRuntime: false
   icon: icon.icns
   category: public.app-category.music
   artifactName: ${productName}-${version}-${arch}.${ext}
