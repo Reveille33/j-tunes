@@ -31,14 +31,27 @@ export function notifyNewEpisodes(ctx: AppContext, outcome: UpdateOutcome): void
 }
 
 /**
- * Runs an update sweep, emits the `updates:completed` event to the renderer,
- * and notifies the user if new episodes were found.
+ * Runs an update sweep, emits `updates:started` / `updates:completed` events
+ * to the renderer, and notifies the user if new episodes were found.
+ *
+ * Returns null without emitting when a sweep is already in progress.
  */
-export async function runUpdateSweep(ctx: AppContext, podcastId?: number): Promise<UpdateOutcome> {
-  const outcome = await ctx.updates.check(podcastId)
-  ctx.emit('updates:completed', outcome)
-  notifyNewEpisodes(ctx, outcome)
-  return outcome
+export async function runUpdateSweep(
+  ctx: AppContext,
+  podcastId?: number
+): Promise<UpdateOutcome | null> {
+  if (ctx.updates.isRunning()) return null
+  ctx.emit(IPC.UPDATES_STARTED, undefined)
+  try {
+    const outcome = await ctx.updates.check(podcastId)
+    ctx.emit(IPC.UPDATES_COMPLETED, outcome)
+    notifyNewEpisodes(ctx, outcome)
+    return outcome
+  } catch {
+    const fallback: UpdateOutcome = { feeds: 0, added: 0, errors: 1 }
+    ctx.emit(IPC.UPDATES_COMPLETED, fallback)
+    return fallback
+  }
 }
 
 export function registerUpdateHandlers(ctx: AppContext): void {

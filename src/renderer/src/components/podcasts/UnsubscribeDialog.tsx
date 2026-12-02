@@ -4,9 +4,10 @@ import { useUiStore } from '../../state/uiStore'
 import { useEscapeKey } from '../../hooks/useEscapeKey'
 import type { FileAction } from '@shared/types'
 
-interface UnsubscribeDialogProps {
+export interface UnsubscribeDialogProps {
   podcastId: number
   onClose: () => void
+  onUnsubscribed?: (podcastId: number) => void
 }
 
 /**
@@ -16,15 +17,19 @@ interface UnsubscribeDialogProps {
  * The trash option is checked by default because it is the tidier outcome,
  * and trashed files remain recoverable.
  */
-export function UnsubscribeDialog({ podcastId, onClose }: UnsubscribeDialogProps): React.JSX.Element {
-  useEscapeKey(onClose)
-
+export function UnsubscribeDialog({
+  podcastId,
+  onClose,
+  onUnsubscribed
+}: UnsubscribeDialogProps): React.JSX.Element {
   const podcasts = usePodcastStore((s) => s.podcasts)
   const removePodcast = usePodcastStore((s) => s.removePodcast)
   const showToast = useUiStore((s) => s.showToast)
 
   const [moveToTrash, setMoveToTrash] = useState(true)
   const [busy, setBusy] = useState(false)
+
+  useEscapeKey(onClose, !busy)
 
   const podcast = podcasts.find((p) => p.id === podcastId)
 
@@ -34,6 +39,7 @@ export function UnsubscribeDialog({ podcastId, onClose }: UnsubscribeDialogProps
     try {
       const result = await window.api.unsubscribe(podcastId, fileAction)
       removePodcast(podcastId)
+      onUnsubscribed?.(podcastId)
       showToast(
         fileAction === 'trash'
           ? `Unsubscribed. ${result.fileCount ?? 0} file(s) moved to the Recycle Bin.`
@@ -49,10 +55,18 @@ export function UnsubscribeDialog({ podcastId, onClose }: UnsubscribeDialogProps
   }
 
   return (
-    <div className="dialog-backdrop" onClick={onClose}>
-      <div className="dialog dialog-small" onClick={(event) => event.stopPropagation()}>
+    <div className="dialog-backdrop" onClick={busy ? undefined : onClose}>
+      <div
+        className="dialog dialog-small"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="unsubscribe-dialog-title"
+        onClick={(event) => event.stopPropagation()}
+      >
         <div className="dialog-header">
-          <h2>Unsubscribe from “{podcast?.title ?? 'this podcast'}”?</h2>
+          <h2 id="unsubscribe-dialog-title">
+            Unsubscribe from “{podcast?.title ?? 'this podcast'}”?
+          </h2>
         </div>
 
         <div className="dialog-body">
@@ -64,6 +78,7 @@ export function UnsubscribeDialog({ podcastId, onClose }: UnsubscribeDialogProps
             <input
               type="checkbox"
               checked={moveToTrash}
+              disabled={busy}
               onChange={(event) => setMoveToTrash(event.target.checked)}
             />
             <span>
@@ -77,10 +92,15 @@ export function UnsubscribeDialog({ podcastId, onClose }: UnsubscribeDialogProps
           </label>
 
           <div className="dialog-actions">
-            <button className="button" onClick={onClose} disabled={busy}>
+            <button type="button" className="button" onClick={onClose} disabled={busy}>
               Cancel
             </button>
-            <button className="button button-danger" onClick={() => void confirm()} disabled={busy}>
+            <button
+              type="button"
+              className="button button-danger"
+              onClick={() => void confirm()}
+              disabled={busy}
+            >
               {busy ? 'Working…' : moveToTrash ? 'Move to Trash & Unsubscribe' : 'Unsubscribe'}
             </button>
           </div>

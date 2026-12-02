@@ -1,5 +1,5 @@
 import type { Db } from '../connection'
-import type { DownloadState, ParsedEpisode } from '@shared/types'
+import type { DownloadState, EpisodeDetails, ParsedEpisode } from '@shared/types'
 
 export interface EpisodeInsert {
   podcastId: number
@@ -217,6 +217,50 @@ export class EpisodeRepo {
       .run(played ? 1 : 0, Date.now(), id)
   }
 
+  setFavorite(id: number, favorite: boolean): void {
+    this.db
+      .prepare('UPDATE episodes SET favorite = ?, updated_at = ? WHERE id = ?')
+      .run(favorite ? 1 : 0, Date.now(), id)
+  }
+
+  getDetails(id: number): EpisodeDetails | null {
+    const row = this.db
+      .prepare(
+        `SELECT id, description_html, description, file_path, file_size, chapters_url, is_imported
+         FROM episodes
+         WHERE id = ?`
+      )
+      .get(id) as
+      | {
+          id: number
+          description_html: string | null
+          description: string | null
+          file_path: string | null
+          file_size: number | null
+          chapters_url: string | null
+          is_imported: number
+        }
+      | undefined
+    if (!row) return null
+    return {
+      id: row.id,
+      descriptionHtml: row.description_html,
+      description: row.description,
+      filePath: row.file_path,
+      fileSize: row.file_size,
+      chaptersUrl: row.chapters_url,
+      isImported: row.is_imported === 1
+    }
+  }
+
+  /** Set of all non-null file paths currently stored, for O(1) import checks. */
+  listFilePaths(): Set<string> {
+    const rows = this.db
+      .prepare('SELECT file_path FROM episodes WHERE file_path IS NOT NULL')
+      .all() as { file_path: string }[]
+    return new Set(rows.map((r) => r.file_path))
+  }
+
   /** Marks many episodes played/unplayed in a single transaction. */
   setPlayedMany(ids: number[], played: boolean): void {
     if (ids.length === 0) return
@@ -269,7 +313,8 @@ export class EpisodeRepo {
     const older = this.db
       .prepare(
         `SELECT id FROM episodes
-         WHERE played = 0 AND id != @currentId${podcastClause}
+         WHERE played = 0 AND id != @currentId
+           AND (media_url IS NOT NULL OR file_path IS NOT NULL)${podcastClause}
            AND COALESCE(release_date, 0) < @releaseDate
          ORDER BY COALESCE(release_date, 0) DESC, id DESC
          LIMIT 1`
@@ -283,7 +328,8 @@ export class EpisodeRepo {
     const wrapped = this.db
       .prepare(
         `SELECT id FROM episodes
-         WHERE played = 0 AND id != @currentId AND media_url IS NOT NULL${podcastClause}
+         WHERE played = 0 AND id != @currentId
+           AND (media_url IS NOT NULL OR file_path IS NOT NULL)${podcastClause}
          ORDER BY COALESCE(release_date, 0) DESC, id DESC
          LIMIT 1`
       )
@@ -435,6 +481,8 @@ export interface EpisodeRow {
   play_position: number
   duration_known: number | null
   is_imported: number
+  favorite: number
+  chapters_url: string | null
   created_at: number
   updated_at: number
 }

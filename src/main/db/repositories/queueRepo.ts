@@ -28,6 +28,18 @@ export class QueueRepo {
       .run(episodeId, next.n, Date.now())
   }
 
+  /** Inserts an episode at the head of the queue (moving it there if already queued). */
+  addNext(episodeId: number): void {
+    const run = this.db.transaction((id: number) => {
+      this.db.prepare('DELETE FROM play_queue WHERE episode_id = ?').run(id)
+      this.db.prepare('UPDATE play_queue SET position = position + 1').run()
+      this.db
+        .prepare('INSERT INTO play_queue (episode_id, position, added_at) VALUES (?, 1, ?)')
+        .run(id, Date.now())
+    })
+    run(episodeId)
+  }
+
   addMany(episodeIds: number[]): void {
     const run = this.db.transaction((list: number[]) => {
       for (const id of list) this.add(id)

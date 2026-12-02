@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { formatDurationLong, formatBytes } from '../../utils/format'
 import { useEscapeKey } from '../../hooks/useEscapeKey'
+import { IconX } from '../Icons'
 import type { LibraryStats } from '@shared/types'
 
-interface StatsDialogProps {
+export interface StatsDialogProps {
   onClose: () => void
 }
 
@@ -33,11 +34,17 @@ export function StatsDialog({ onClose }: StatsDialogProps): React.JSX.Element {
 
   return (
     <div className="dialog-backdrop" onClick={onClose}>
-      <div className="dialog" onClick={(event) => event.stopPropagation()}>
+      <div
+        className="dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="stats-dialog-title"
+        onClick={(event) => event.stopPropagation()}
+      >
         <div className="dialog-header">
-          <h2>Listening stats</h2>
-          <button className="icon-button" onClick={onClose} aria-label="Close">
-            ×
+          <h2 id="stats-dialog-title">Listening stats</h2>
+          <button type="button" className="icon-button" onClick={onClose} aria-label="Close">
+            <IconX size={16} />
           </button>
         </div>
 
@@ -105,14 +112,14 @@ export function StatsDialog({ onClose }: StatsDialogProps): React.JSX.Element {
                   ))}
                 </div>
               ) : null}
-
-              <div className="dialog-actions">
-                <button className="button button-primary" onClick={onClose}>
-                  Done
-                </button>
-              </div>
             </>
           )}
+
+          <div className="dialog-actions">
+            <button type="button" className="button button-primary" onClick={onClose}>
+              Done
+            </button>
+          </div>
         </div>
       </div>
     </div>

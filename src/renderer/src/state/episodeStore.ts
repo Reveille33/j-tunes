@@ -15,6 +15,7 @@ interface EpisodeState {
   setLoadingMore: (loadingMore: boolean) => void
   setError: (error: string | null) => void
   updateEpisode: (episode: Episode) => void
+  patchEpisode: (id: number, patch: Partial<Episode>) => void
   removeEpisode: (episodeId: number) => void
   clear: () => void
 }
@@ -38,6 +39,14 @@ export const useEpisodeStore = create<EpisodeState>((set) => ({
     set((state) => ({
       episodes: state.episodes.map((e) => (e.id === episode.id ? episode : e))
     })),
+  patchEpisode: (id, patch) =>
+    set((state) => {
+      const idx = state.episodes.findIndex((e) => e.id === id)
+      if (idx === -1) return state
+      const next = state.episodes.slice()
+      next[idx] = { ...next[idx], ...patch }
+      return { episodes: next }
+    }),
   removeEpisode: (episodeId) =>
     set((state) => ({
       episodes: state.episodes.filter((e) => e.id !== episodeId),

@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useUiStore } from '../state/uiStore'
 import { usePodcastStore } from '../state/podcastStore'
-import type { Episode } from '@shared/types'
+import { useQueueStore } from '../state/queueStore'
+import type { Episode, Theme } from '@shared/types'
 
-interface CommandPaletteProps {
+export interface CommandPaletteProps {
   onPlay: (episode: Episode) => void
   onClose: () => void
+  onCheckUpdates?: () => void
+  onTogglePlay?: () => void
 }
 
 interface PaletteItem {
@@ -18,12 +21,18 @@ interface PaletteItem {
 /**
  * A searchable command palette (Ctrl/Cmd+K).
  *
- * Combines static actions, the user's podcasts and live episode search in one
- * list that is fully keyboard navigable.
+ * Combines navigation, playback, library actions, podcasts, and live episode
+ * search in one keyboard-navigable list.
  */
-export function CommandPalette({ onPlay, onClose }: CommandPaletteProps): React.JSX.Element {
+export function CommandPalette({
+  onPlay,
+  onClose,
+  onCheckUpdates,
+  onTogglePlay
+}: CommandPaletteProps): React.JSX.Element {
   const podcasts = usePodcastStore((s) => s.podcasts)
   const selectPodcast = useUiStore((s) => s.selectPodcast)
+  const setViewFilter = useUiStore((s) => s.setViewFilter)
   const setSettingsOpen = useUiStore((s) => s.setSettingsOpen)
   const setStatsOpen = useUiStore((s) => s.setStatsOpen)
   const setStorageOpen = useUiStore((s) => s.setStorageOpen)
@@ -31,6 +40,11 @@ export function CommandPalette({ onPlay, onClose }: CommandPaletteProps): React.
   const setAddPodcastOpen = useUiStore((s) => s.setAddPodcastOpen)
   const setImportOpen = useUiStore((s) => s.setImportOpen)
   const setOpmlImportOpen = useUiStore((s) => s.setOpmlImportOpen)
+  const toggleRightDrawer = useUiStore((s) => s.toggleRightDrawer)
+  const setTheme = useUiStore((s) => s.setTheme)
+  const showToast = useUiStore((s) => s.showToast)
+
+  const clearQueue = useQueueStore((s) => s.clear)
 
   const [query, setQuery] = useState('')
   const [episodes, setEpisodes] = useState<Episode[]>([])
@@ -66,14 +80,194 @@ export function CommandPalette({ onPlay, onClose }: CommandPaletteProps): React.
   const items = useMemo<PaletteItem[]>(() => {
     const term = query.trim().toLowerCase()
 
+    const toggleTheme = () => {
+      const current = useUiStore.getState().theme
+      let next: Theme
+      if (current === 'system') {
+        const prefersDark =
+          typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-color-scheme: dark)').matches
+        next = prefersDark ? 'light' : 'dark'
+      } else {
+        next = current === 'dark' ? 'light' : 'dark'
+      }
+      setTheme(next)
+      void window.api.setSetting('theme', next)
+    }
+
     const actions: PaletteItem[] = [
-      { key: 'add', label: 'Add a podcast', hint: 'Action', run: () => { onClose(); setAddPodcastOpen(true) } },
-      { key: 'import', label: 'Import legacy library', hint: 'Action', run: () => { onClose(); setImportOpen(true) } },
-      { key: 'opml', label: 'Import subscriptions (OPML)', hint: 'Action', run: () => { onClose(); setOpmlImportOpen(true) } },
-      { key: 'settings', label: 'Open settings', hint: 'Action', run: () => { onClose(); setSettingsOpen(true) } },
-      { key: 'storage', label: 'Manage downloads', hint: 'Action', run: () => { onClose(); setStorageOpen(true) } },
-      { key: 'stats', label: 'Listening stats', hint: 'Action', run: () => { onClose(); setStatsOpen(true) } },
-      { key: 'keys', label: 'Keyboard shortcuts', hint: 'Help', run: () => { onClose(); setShortcutsOpen(true) } }
+      {
+        key: 'view-all',
+        label: 'All Episodes',
+        hint: 'View',
+        run: () => {
+          onClose()
+          selectPodcast(null)
+          setViewFilter('all')
+        }
+      },
+      {
+        key: 'view-favorites',
+        label: 'Favorites',
+        hint: 'View',
+        run: () => {
+          onClose()
+          selectPodcast(null)
+          setViewFilter('favorites')
+        }
+      },
+      ...(onCheckUpdates
+        ? [
+            {
+              key: 'check-updates',
+              label: 'Check for updates',
+              hint: 'Action',
+              run: () => {
+                onClose()
+                onCheckUpdates()
+              }
+            }
+          ]
+        : []),
+      ...(onTogglePlay
+        ? [
+            {
+              key: 'toggle-play',
+              label: 'Play / Pause',
+              hint: 'Playback',
+              run: () => {
+                onClose()
+                onTogglePlay()
+              }
+            }
+          ]
+        : []),
+      {
+        key: 'toggle-theme',
+        label: 'Toggle theme',
+        hint: 'Appearance',
+        run: () => {
+          onClose()
+          toggleTheme()
+        }
+      },
+      {
+        key: 'open-queue',
+        label: 'Open Up Next queue',
+        hint: 'Panel',
+        run: () => {
+          onClose()
+          if (useUiStore.getState().rightDrawer !== 'queue') {
+            toggleRightDrawer('queue')
+          }
+        }
+      },
+      {
+        key: 'open-downloads',
+        label: 'Open active downloads',
+        hint: 'Panel',
+        run: () => {
+          onClose()
+          if (useUiStore.getState().rightDrawer !== 'downloads') {
+            toggleRightDrawer('downloads')
+          }
+        }
+      },
+      {
+        key: 'clear-queue',
+        label: 'Clear Up Next',
+        hint: 'Queue',
+        run: () => {
+          onClose()
+          void clearQueue()
+            .then(() => showToast('Cleared Up Next queue', 'info'))
+            .catch((err: Error) => showToast(err.message, 'error'))
+        }
+      },
+      {
+        key: 'add',
+        label: 'Add a podcast',
+        hint: 'Action',
+        run: () => {
+          onClose()
+          setAddPodcastOpen(true)
+        }
+      },
+      {
+        key: 'import',
+        label: 'Import legacy library',
+        hint: 'Action',
+        run: () => {
+          onClose()
+          setImportOpen(true)
+        }
+      },
+      {
+        key: 'opml-import',
+        label: 'Import subscriptions (OPML)',
+        hint: 'Action',
+        run: () => {
+          onClose()
+          setOpmlImportOpen(true)
+        }
+      },
+      {
+        key: 'opml-export',
+        label: 'Export subscriptions (OPML)',
+        hint: 'Action',
+        run: () => {
+          onClose()
+          void window.api
+            .exportOpml()
+            .then((result) => {
+              if (result.ok) {
+                showToast(
+                  result.message ?? `Exported ${result.fileCount ?? 0} subscription(s)`,
+                  'success'
+                )
+              } else if (result.message && result.message !== 'Export cancelled') {
+                showToast(result.message, 'error')
+              }
+            })
+            .catch((err: Error) => showToast(err.message, 'error'))
+        }
+      },
+      {
+        key: 'settings',
+        label: 'Open settings',
+        hint: 'Action',
+        run: () => {
+          onClose()
+          setSettingsOpen(true)
+        }
+      },
+      {
+        key: 'storage',
+        label: 'Manage downloads',
+        hint: 'Action',
+        run: () => {
+          onClose()
+          setStorageOpen(true)
+        }
+      },
+      {
+        key: 'stats',
+        label: 'Listening stats',
+        hint: 'Action',
+        run: () => {
+          onClose()
+          setStatsOpen(true)
+        }
+      },
+      {
+        key: 'keys',
+        label: 'Keyboard shortcuts',
+        hint: 'Help',
+        run: () => {
+          onClose()
+          setShortcutsOpen(true)
+        }
+      }
     ].filter((item) => !term || item.label.toLowerCase().includes(term))
 
     const podcastItems: PaletteItem[] = podcasts
@@ -106,14 +300,21 @@ export function CommandPalette({ onPlay, onClose }: CommandPaletteProps): React.
     episodes,
     onClose,
     onPlay,
+    onCheckUpdates,
+    onTogglePlay,
     selectPodcast,
+    setViewFilter,
     setAddPodcastOpen,
     setImportOpen,
     setOpmlImportOpen,
     setSettingsOpen,
     setStatsOpen,
     setStorageOpen,
-    setShortcutsOpen
+    setShortcutsOpen,
+    toggleRightDrawer,
+    setTheme,
+    clearQueue,
+    showToast
   ])
 
   useEffect(() => {
@@ -163,6 +364,7 @@ export function CommandPalette({ onPlay, onClose }: CommandPaletteProps): React.
             items.map((item, index) => (
               <button
                 key={item.key}
+                type="button"
                 className={`palette-item${index === active ? ' is-active' : ''}`}
                 onMouseEnter={() => setActive(index)}
                 onClick={() => item.run()}

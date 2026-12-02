@@ -15,11 +15,17 @@ interface PodcastRow {
   last_checked_at: number | null
   last_episode_at: number | null
   episode_count: number
+  unplayed_count: number
   subscribed_at: number
   auto_download: number
   is_active: number
   sort_order: number
 }
+
+const SELECT_PODCAST = `
+  SELECT podcasts.*,
+         (SELECT COUNT(*) FROM episodes e WHERE e.podcast_id = podcasts.id AND e.played = 0) AS unplayed_count
+  FROM podcasts`
 
 function toPodcast(row: PodcastRow): Podcast {
   return {
@@ -36,6 +42,7 @@ function toPodcast(row: PodcastRow): Podcast {
     lastCheckedAt: row.last_checked_at,
     lastEpisodeAt: row.last_episode_at,
     episodeCount: row.episode_count,
+    unplayedCount: row.unplayed_count ?? 0,
     subscribedAt: row.subscribed_at,
     autoDownload: row.auto_download === 1,
     isActive: row.is_active === 1,
@@ -48,19 +55,19 @@ export class PodcastRepo {
 
   list(includeInactive = false): Podcast[] {
     const sql = includeInactive
-      ? 'SELECT * FROM podcasts ORDER BY sort_order ASC, title COLLATE NOCASE ASC'
-      : 'SELECT * FROM podcasts WHERE is_active = 1 ORDER BY sort_order ASC, title COLLATE NOCASE ASC'
+      ? `${SELECT_PODCAST} ORDER BY sort_order ASC, title COLLATE NOCASE ASC`
+      : `${SELECT_PODCAST} WHERE is_active = 1 ORDER BY sort_order ASC, title COLLATE NOCASE ASC`
     const rows = this.db.prepare(sql).all() as PodcastRow[]
     return rows.map(toPodcast)
   }
 
   getById(id: number): Podcast | null {
-    const row = this.db.prepare('SELECT * FROM podcasts WHERE id = ?').get(id) as PodcastRow | undefined
+    const row = this.db.prepare(`${SELECT_PODCAST} WHERE id = ?`).get(id) as PodcastRow | undefined
     return row ? toPodcast(row) : null
   }
 
   getByFeedUrl(feedUrl: string): Podcast | null {
-    const row = this.db.prepare('SELECT * FROM podcasts WHERE feed_url = ?').get(feedUrl) as
+    const row = this.db.prepare(`${SELECT_PODCAST} WHERE feed_url = ?`).get(feedUrl) as
       | PodcastRow
       | undefined
     return row ? toPodcast(row) : null

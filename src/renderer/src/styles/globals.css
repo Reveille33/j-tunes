@@ -28,6 +28,7 @@ button {
   color: inherit;
   background: none;
   border: none;
+  padding: 0;
   cursor: pointer;
 }
 
@@ -35,6 +36,24 @@ input,
 select {
   font: inherit;
   color: inherit;
+}
+
+input[type='checkbox'] {
+  accent-color: var(--accent);
+}
+
+option {
+  background: var(--bg-elevated);
+  color: var(--text);
+}
+
+svg {
+  flex-shrink: 0;
+}
+
+:is(button, select, input):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 ::-webkit-scrollbar {
@@ -48,11 +67,15 @@ select {
 
 ::-webkit-scrollbar-thumb {
   background: var(--scrollbar);
-  border-radius: 5px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+  border-radius: 6px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
   background: var(--scrollbar-hover);
+  border: 2px solid transparent;
+  background-clip: content-box;
 }
 
 /* Utility classes used across components */

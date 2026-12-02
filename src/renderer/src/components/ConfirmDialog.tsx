@@ -1,6 +1,6 @@
 import { useEscapeKey } from '../hooks/useEscapeKey'
 
-interface ConfirmDialogProps {
+export interface ConfirmDialogProps {
   title: string
   message: string
   confirmLabel: string
@@ -10,7 +10,7 @@ interface ConfirmDialogProps {
 }
 
 /**
- * A small yes/no confirmation, used for destructive bulk actions.
+ * A small yes/no confirmation, used for destructive actions.
  */
 export function ConfirmDialog({
   title,
@@ -23,7 +23,7 @@ export function ConfirmDialog({
   useEscapeKey(onCancel, !busy)
 
   return (
-    <div className="dialog-backdrop confirm-backdrop" onClick={onCancel}>
+    <div className="dialog-backdrop confirm-backdrop" onClick={busy ? undefined : onCancel}>
       <div
         className="dialog dialog-small"
         role="alertdialog"
@@ -39,10 +39,15 @@ export function ConfirmDialog({
           <p className="dialog-text">{message}</p>
 
           <div className="dialog-actions">
-            <button className="button" onClick={onCancel} disabled={busy}>
+            <button type="button" className="button" onClick={onCancel} disabled={busy}>
               Cancel
             </button>
-            <button className="button button-danger" onClick={onConfirm} disabled={busy}>
+            <button
+              type="button"
+              className="button button-danger"
+              onClick={onConfirm}
+              disabled={busy}
+            >
               {busy ? 'Working…' : confirmLabel}
             </button>
           </div>

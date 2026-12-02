@@ -160,5 +160,12 @@ ALTER TABLE episodes ADD COLUMN chapters_url TEXT;
 -- in-flight work after a restart, so the unused table is removed.
 DROP TABLE IF EXISTS download_queue;
 `
+  },
+  {
+    version: '004_polish_features',
+    sql: `
+ALTER TABLE episodes ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS idx_episodes_favorite ON episodes(favorite);
+`
   }
 ]

@@ -17,6 +17,7 @@ function podcast(over: Partial<Podcast> = {}): Podcast {
     lastCheckedAt: null,
     lastEpisodeAt: null,
     episodeCount: 0,
+    unplayedCount: 0,
     subscribedAt: 0,
     autoDownload: true,
     isActive: true,

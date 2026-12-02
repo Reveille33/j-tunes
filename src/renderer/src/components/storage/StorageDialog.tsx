@@ -4,9 +4,10 @@ import { useEpisodeStore } from '../../state/episodeStore'
 import { formatBytes, formatDate } from '../../utils/format'
 import { useEscapeKey } from '../../hooks/useEscapeKey'
 import { ConfirmDialog } from '../ConfirmDialog'
+import { IconX } from '../Icons'
 import type { Episode, PodcastStorage, StorageSummary } from '@shared/types'
 
-interface StorageDialogProps {
+export interface StorageDialogProps {
   onClose: () => void
 }
 
@@ -15,7 +16,7 @@ type PendingDelete =
   | { kind: 'selection'; ids: number[] }
   | { kind: 'podcast'; podcastId: number; title: string; episodes: number }
 
-/** Clears the dangling resume point on the episode being removed. */
+/** Clears the detached file metadata on removed downloads. */
 const DETACHED = { downloadState: 'none' as const, filePath: null, fileSize: null }
 
 /**
@@ -31,7 +32,7 @@ export function StorageDialog({ onClose }: StorageDialogProps): React.JSX.Elemen
   const [pending, setPending] = useState<PendingDelete | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  useEscapeKey(onClose, !pending)
+  useEscapeKey(onClose, !pending && !busy)
 
   const load = async () => {
     try {
@@ -60,8 +61,7 @@ export function StorageDialog({ onClose }: StorageDialogProps): React.JSX.Elemen
   const detach = (ids: number[]) => {
     const store = useEpisodeStore.getState()
     for (const id of ids) {
-      const episode = store.episodes.find((e) => e.id === id)
-      if (episode) store.updateEpisode({ ...episode, ...DETACHED })
+      store.patchEpisode(id, DETACHED)
     }
   }
 
@@ -69,7 +69,7 @@ export function StorageDialog({ onClose }: StorageDialogProps): React.JSX.Elemen
     const store = useEpisodeStore.getState()
     for (const episode of store.episodes) {
       if (episode.podcastId === podcastId && episode.downloadState === 'done') {
-        store.updateEpisode({ ...episode, ...DETACHED })
+        store.patchEpisode(episode.id, DETACHED)
       }
     }
   }
@@ -130,7 +130,6 @@ export function StorageDialog({ onClose }: StorageDialogProps): React.JSX.Elemen
 
   const visible = episodes.slice(0, 100)
 
-  // Wording for the confirmation prompt, derived from what is pending.
   const confirmMessage = !pending
     ? ''
     : pending.kind === 'selection'
@@ -145,130 +144,150 @@ export function StorageDialog({ onClose }: StorageDialogProps): React.JSX.Elemen
 
   return (
     <>
-    <div className="dialog-backdrop" onClick={onClose}>
-      <div className="dialog" onClick={(event) => event.stopPropagation()}>
-        <div className="dialog-header">
-          <h2>Manage downloads</h2>
-          <button className="icon-button" onClick={onClose} aria-label="Close">
-            ×
-          </button>
-        </div>
-
-        <div className="dialog-body">
-          {error ? <div className="dialog-error">{error}</div> : null}
-
-          <div className="storage-total">
-            <span className="storage-total-value">
-              {summary ? formatBytes(summary.totalBytes) || '0 B' : '—'}
-            </span>
-            <span className="storage-total-label">
-              {summary
-                ? `${summary.totalEpisodes.toLocaleString()} downloaded episodes`
-                : 'Loading…'}
-            </span>
-          </div>
-
-          {summary && summary.byPodcast.length > 0 ? (
-            <div className="storage-list">
-              {summary.byPodcast.map((p) => (
-                <div key={p.podcastId} className="storage-row">
-                  <div className="storage-row-main">
-                    <div className="storage-row-title truncate" title={p.title}>
-                      {p.title}
-                    </div>
-                    <div className="storage-row-meta">
-                      {p.episodes} episodes · {formatBytes(p.bytes)}
-                    </div>
-                    <div className="storage-bar">
-                      <div
-                        className="storage-bar-fill"
-                        style={{ width: `${Math.round((p.bytes / maxBytes) * 100)}%` }}
-                      />
-                    </div>
-                  </div>
-                  <button
-                    className="button"
-                    onClick={() => requestRemovePodcast(p)}
-                    disabled={busy}
-                  >
-                    Delete files
-                  </button>
-                </div>
-              ))}
-            </div>
-          ) : null}
-
-          <div className="dialog-divider">
-            <span>Largest downloads</span>
-          </div>
-
-          <div className="storage-toolbar">
-            <span className="bulk-count">{selected.size} selected</span>
+      <div className="dialog-backdrop" onClick={busy ? undefined : onClose}>
+        <div
+          className="dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="storage-dialog-title"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <div className="dialog-header">
+            <h2 id="storage-dialog-title">Manage downloads</h2>
             <button
-              className="button"
-              onClick={() => setSelected(new Set(visible.map((e) => e.id)))}
+              type="button"
+              className="icon-button"
+              onClick={onClose}
               disabled={busy}
+              aria-label="Close"
             >
-              Select all shown
-            </button>
-            <button
-              className="button button-danger"
-              onClick={requestRemoveSelected}
-              disabled={busy || selected.size === 0}
-            >
-              Delete selected
+              <IconX size={16} />
             </button>
           </div>
 
-          <div className="storage-downloads">
-            {visible.map((episode) => (
-              <label key={episode.id} className="storage-download">
-                <input
-                  type="checkbox"
-                  checked={selected.has(episode.id)}
-                  onChange={() => toggle(episode.id)}
-                />
-                <span className="storage-download-main">
-                  <span className="storage-download-title truncate" title={episode.title}>
-                    {episode.title}
-                  </span>
-                  <span className="storage-download-meta">
-                    {episode.podcastTitle} · {formatDate(episode.releaseDate)}
-                  </span>
-                </span>
-                <span className="storage-download-size">{formatBytes(episode.fileSize)}</span>
-              </label>
-            ))}
-            {visible.length === 0 ? (
-              <p className="dialog-hint">No downloaded episodes.</p>
+          <div className="dialog-body">
+            {error ? <div className="dialog-error">{error}</div> : null}
+
+            <div className="storage-total">
+              <span className="storage-total-value">
+                {summary ? formatBytes(summary.totalBytes) || '0 B' : '—'}
+              </span>
+              <span className="storage-total-label">
+                {summary
+                  ? `${summary.totalEpisodes.toLocaleString()} downloaded episodes`
+                  : 'Loading…'}
+              </span>
+            </div>
+
+            {summary && summary.byPodcast.length > 0 ? (
+              <div className="storage-list">
+                {summary.byPodcast.map((p) => (
+                  <div key={p.podcastId} className="storage-row">
+                    <div className="storage-row-main">
+                      <div className="storage-row-title truncate" title={p.title}>
+                        {p.title}
+                      </div>
+                      <div className="storage-row-meta">
+                        {p.episodes} episodes · {formatBytes(p.bytes)}
+                      </div>
+                      <div className="storage-bar">
+                        <div
+                          className="storage-bar-fill"
+                          style={{ width: `${Math.round((p.bytes / maxBytes) * 100)}%` }}
+                        />
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="button"
+                      onClick={() => requestRemovePodcast(p)}
+                      disabled={busy}
+                    >
+                      Delete files
+                    </button>
+                  </div>
+                ))}
+              </div>
             ) : null}
-          </div>
 
-          {episodes.length > visible.length ? (
-            <p className="dialog-hint">
-              Showing the {visible.length} largest of {episodes.length}.
-            </p>
-          ) : null}
+            <div className="dialog-divider">
+              <span>Largest downloads</span>
+            </div>
 
-          <div className="dialog-actions">
-            <button className="button" onClick={onClose}>
-              Done
-            </button>
+            <div className="storage-toolbar">
+              <span className="bulk-count">{selected.size} selected</span>
+              <button
+                type="button"
+                className="button"
+                onClick={() => setSelected(new Set(visible.map((e) => e.id)))}
+                disabled={busy}
+              >
+                Select all shown
+              </button>
+              <button
+                type="button"
+                className="button button-danger"
+                onClick={requestRemoveSelected}
+                disabled={busy || selected.size === 0}
+              >
+                Delete selected
+              </button>
+            </div>
+
+            <div className="storage-downloads">
+              {visible.map((episode) => (
+                <label key={episode.id} className="storage-download">
+                  <input
+                    type="checkbox"
+                    checked={selected.has(episode.id)}
+                    onChange={() => toggle(episode.id)}
+                  />
+                  <span className="storage-download-main">
+                    <span className="storage-download-title truncate" title={episode.title}>
+                      {episode.title}
+                    </span>
+                    <span className="storage-download-meta">
+                      {episode.podcastTitle} · {formatDate(episode.releaseDate)}
+                    </span>
+                  </span>
+                  <span className="storage-download-size">{formatBytes(episode.fileSize)}</span>
+                </label>
+              ))}
+              {visible.length === 0 ? (
+                <p className="dialog-hint">No downloaded episodes.</p>
+              ) : null}
+            </div>
+
+            {episodes.length > visible.length ? (
+              <p className="dialog-hint">
+                Showing the {visible.length} largest of {episodes.length}.
+              </p>
+            ) : null}
+
+            <div className="dialog-actions">
+              <button
+                type="button"
+                className="button button-primary"
+                onClick={onClose}
+                disabled={busy}
+              >
+                Done
+              </button>
+            </div>
           </div>
         </div>
       </div>
-    </div>
 
-    {pending ? (
-      <ConfirmDialog
-        title="Delete downloads?"
-        message={confirmMessage}
-        confirmLabel={confirmLabel}
-        busy={busy}
-        onConfirm={() => void confirmDelete()}
-        onCancel={() => setPending(null)}
-      />
-    ) : null}
+      {pending ? (
+        <ConfirmDialog
+          title="Delete downloads?"
+          message={confirmMessage}
+          confirmLabel={confirmLabel}
+          busy={busy}
+          onConfirm={() => void confirmDelete()}
+          onCancel={() => setPending(null)}
+        />
+      ) : null}
     </>
   )
 }

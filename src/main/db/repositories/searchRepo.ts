@@ -1,5 +1,5 @@
 import type { Db } from '../connection'
-import type { Episode, EpisodePage, EpisodeQuery, SortBy } from '@shared/types'
+import type { Episode, EpisodePage, EpisodeQuery, SearchScope, SortBy } from '@shared/types'
 
 interface SearchRow {
   id: number
@@ -24,7 +24,17 @@ interface SearchRow {
   played: number
   play_position: number
   is_imported: number
+  favorite: number
 }
+
+const SLIM_EPISODE_COLUMNS = `
+  e.id, e.podcast_id, p.title AS podcast_title, e.guid, e.title,
+  e.description, NULL AS description_html,
+  e.media_url, e.media_type, e.duration_secs, e.release_date,
+  e.episode_number, e.season_number, e.artwork_url,
+  p.artwork_url AS podcast_artwork_url,
+  e.file_path, e.file_size, e.download_state, e.download_error,
+  e.played, e.play_position, e.is_imported, e.favorite`
 
 function toEpisode(row: SearchRow): Episode {
   return {
@@ -49,7 +59,8 @@ function toEpisode(row: SearchRow): Episode {
     downloadError: row.download_error,
     played: row.played === 1,
     playPosition: row.play_position,
-    isImported: row.is_imported === 1
+    isImported: row.is_imported === 1,
+    favorite: row.favorite === 1
   }
 }
 
@@ -58,18 +69,21 @@ function toEpisode(row: SearchRow): Episode {
  * Unquoted input is interpreted as FTS5 syntax, so special characters are
  * quoted and internal double quotes doubled.
  */
-export function toFtsQuery(input: string): string {
+export function toFtsQuery(input: string, scope?: SearchScope | null): string {
+  const prefix =
+    scope === 'title'
+      ? 'title : '
+      : scope === 'description'
+        ? 'description : '
+        : scope === 'file'
+          ? 'file_path : '
+          : ''
   const terms = input
     .trim()
     .split(/\s+/)
     .filter(Boolean)
-    .map((term) => `"${term.replace(/"/g, '""')}"*`)
+    .map((term) => `${prefix}"${term.replace(/"/g, '""')}"*`)
   return terms.join(' AND ')
-}
-
-/** Escapes LIKE wildcards so a user's `%` is matched literally. */
-function escapeLike(input: string): string {
-  return input.replace(/[\\%_]/g, (c) => `\\${c}`)
 }
 
 /**
@@ -86,7 +100,7 @@ export function yearBounds(year: number): { start: number; end: number } {
  * Builds the ORDER BY clause from an allow-list. The sort key is never
  * interpolated from raw user input.
  */
-function orderBy(sortBy: SortBy, direction: 'asc' | 'desc'): string {
+function orderBy(sortBy: SortBy, direction: 'asc' | 'desc', useFts: boolean): string {
   const dir = direction === 'asc' ? 'ASC' : 'DESC'
   switch (sortBy) {
     case 'title':
@@ -96,7 +110,7 @@ function orderBy(sortBy: SortBy, direction: 'asc' | 'desc'): string {
     case 'podcast':
       return `p.title COLLATE NOCASE ${dir}, e.release_date DESC`
     case 'relevance':
-      return `rank ASC, e.release_date DESC`
+      return useFts ? `rank ASC, e.release_date DESC` : `e.release_date ${dir} NULLS LAST`
     case 'release_date':
     default:
       return `e.release_date ${dir} NULLS LAST`
@@ -166,15 +180,30 @@ export class SearchRepo {
       offset,
       podcastId: filters.podcastId ?? null,
       played: filters.played === undefined || filters.played === null ? null : filters.played ? 1 : 0,
-      downloadState: filters.downloadState ?? null,
-      descriptionTerm: filters.descriptionTerm?.trim() || null
+      favorite:
+        filters.favorite === undefined || filters.favorite === null
+          ? null
+          : filters.favorite
+            ? 1
+            : 0,
+      downloadState: filters.downloadState ?? null
     }
 
-    // Free-text search uses the FTS5 index, so it must be a MATCH join.
+    // Free-text search and description filter both leverage the FTS5 index.
+    const ftsParts: string[] = []
     const text = filters.text?.trim()
-    const useFts = Boolean(text)
+    if (text) {
+      const q = toFtsQuery(text, filters.searchScope)
+      if (q) ftsParts.push(q)
+    }
+    const descriptionTerm = filters.descriptionTerm?.trim()
+    if (descriptionTerm) {
+      const q = toFtsQuery(descriptionTerm, 'description')
+      if (q) ftsParts.push(q)
+    }
+    const useFts = ftsParts.length > 0
     if (useFts) {
-      params.ftsQuery = toFtsQuery(text!)
+      params.ftsQuery = ftsParts.join(' AND ')
     }
 
     if (filters.podcastId != null) {
@@ -192,13 +221,12 @@ export class SearchRepo {
       where.push('e.played = @played')
     }
 
-    if (filters.downloadState != null) {
-      where.push('e.download_state = @downloadState')
+    if (params.favorite !== null) {
+      where.push('e.favorite = @favorite')
     }
 
-    if (params.descriptionTerm) {
-      params.descriptionPattern = `%${escapeLike(params.descriptionTerm as string)}%`
-      where.push("e.description LIKE @descriptionPattern ESCAPE '\\'")
+    if (filters.downloadState != null) {
+      where.push('e.download_state = @downloadState')
     }
 
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : ''
@@ -219,9 +247,9 @@ export class SearchRepo {
 
     const rows = this.db
       .prepare(
-        `SELECT e.*, p.title AS podcast_title, p.artwork_url AS podcast_artwork_url${rankSelect}
+        `SELECT ${SLIM_EPISODE_COLUMNS}${rankSelect}
          ${fromSql}
-         ORDER BY ${orderBy(sortBy, direction)}
+         ORDER BY ${orderBy(sortBy, direction, useFts)}
          LIMIT @limit OFFSET @offset`
       )
       .all(params) as SearchRow[]

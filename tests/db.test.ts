@@ -256,5 +256,80 @@ describe('database layer', () => {
     expect(res.total).toBe(1)
     expect(res.rows[0].guid).toBe('d1')
   })
+
+  it('toggles favorites and filters by favorite flag', () => {
+    const pod = podcasts.create({ feedUrl: 'https://example.com/fav.xml', title: 'Show' })
+    const [id1, id2] = episodes.insertMany(pod.id, [
+      episode({ guid: 'f1', title: 'First' }),
+      episode({ guid: 'f2', title: 'Second' })
+    ])
+
+    expect(episodes.getById(id1)?.favorite).toBe(0)
+    episodes.setFavorite(id1, true)
+    expect(episodes.getById(id1)?.favorite).toBe(1)
+
+    const favOnly = search.query({ filters: { favorite: true } })
+    expect(favOnly.total).toBe(1)
+    expect(favOnly.rows[0].id).toBe(id1)
+    expect(favOnly.rows[0].favorite).toBe(true)
+
+    const nonFavOnly = search.query({ filters: { favorite: false } })
+    expect(nonFavOnly.total).toBe(1)
+    expect(nonFavOnly.rows[0].id).toBe(id2)
+    expect(nonFavOnly.rows[0].favorite).toBe(false)
+
+    episodes.setFavorite(id1, false)
+    expect(search.query({ filters: { favorite: true } }).total).toBe(0)
+  })
+
+  it('scopes FTS5 text queries to title, description, or file path', () => {
+    expect(toFtsQuery('alpha', 'title')).toBe('title : "alpha"*')
+    expect(toFtsQuery('alpha', 'description')).toBe('description : "alpha"*')
+    expect(toFtsQuery('alpha', 'file')).toBe('file_path : "alpha"*')
+
+    const pod = podcasts.create({ feedUrl: 'https://example.com/scope.xml', title: 'Show' })
+    const [titleId, descId, fileId] = episodes.insertMany(pod.id, [
+      episode({ guid: 's1', title: 'Quantum Leap', description: 'ordinary text' }),
+      episode({ guid: 's2', title: 'Ordinary Title', description: 'about quantum physics' }),
+      episode({ guid: 's3', title: 'Another Title', description: 'plain summary' })
+    ])
+    episodes.attachFile(fileId, 'C:/podcasts/quantum_recording.mp3', 512, 60)
+
+    const allScope = search.query({ filters: { text: 'quantum', searchScope: 'all' } })
+    expect(allScope.total).toBe(3)
+
+    const titleScope = search.query({ filters: { text: 'quantum', searchScope: 'title' } })
+    expect(titleScope.rows.map((r) => r.id)).toEqual([titleId])
+
+    const descScope = search.query({ filters: { text: 'quantum', searchScope: 'description' } })
+    expect(descScope.rows.map((r) => r.id)).toEqual([descId])
+
+    const fileScope = search.query({ filters: { text: 'quantum', searchScope: 'file' } })
+    expect(fileScope.rows.map((r) => r.id)).toEqual([fileId])
+  })
+
+  it('reports accurate unplayedCount from PodcastRepo.list() and getById()', () => {
+    const showA = podcasts.create({ feedUrl: 'https://example.com/a.xml', title: 'Show A' })
+    const showB = podcasts.create({ feedUrl: 'https://example.com/b.xml', title: 'Show B' })
+    const idsA = episodes.insertMany(showA.id, [
+      episode({ guid: 'a1', title: 'A1' }),
+      episode({ guid: 'a2', title: 'A2' }),
+      episode({ guid: 'a3', title: 'A3' })
+    ])
+    const idsB = episodes.insertMany(showB.id, [episode({ guid: 'b1', title: 'B1' })])
+
+    episodes.setPlayed(idsA[0], true)
+    episodes.setPlayed(idsB[0], true)
+
+    const listed = podcasts.list()
+    const aRow = listed.find((p) => p.id === showA.id)!
+    const bRow = listed.find((p) => p.id === showB.id)!
+    expect(aRow.unplayedCount).toBe(2)
+    expect(bRow.unplayedCount).toBe(0)
+    expect(podcasts.getById(showA.id)?.unplayedCount).toBe(2)
+
+    episodes.setPlayedForPodcast(showA.id, true, false)
+    expect(podcasts.list().find((p) => p.id === showA.id)?.unplayedCount).toBe(0)
+  })
 })
 

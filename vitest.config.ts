@@ -8,7 +8,8 @@ export default defineConfig({
   resolve: {
     alias: {
       '@shared': resolve(rootDir, 'src/shared'),
-      '@main': resolve(rootDir, 'src/main')
+      '@main': resolve(rootDir, 'src/main'),
+      electron: resolve(rootDir, 'tests/mocks/electron.ts')
     }
   },
   test: {

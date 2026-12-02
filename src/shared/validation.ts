@@ -9,7 +9,11 @@ export const idSchema = z.number().int().positive()
 
 export const fileActionSchema = z.enum(['keep', 'trash'])
 
-export const themeSchema = z.enum(['dark', 'light'])
+export const themeSchema = z.enum(['dark', 'light', 'system'])
+
+export const searchScopeSchema = z.enum(['all', 'title', 'description', 'file'])
+
+export const autoDownloadOnSubscribeSchema = z.enum(['none', 'latest', 'all'])
 
 export const sortBySchema = z.enum(['release_date', 'title', 'duration', 'podcast', 'relevance'])
 
@@ -32,7 +36,9 @@ export const episodeQuerySchema = z.object({
       played: z.boolean().nullish(),
       downloadState: downloadStateSchema.nullish(),
       descriptionTerm: z.string().max(500).nullish(),
-      text: z.string().max(500).nullish()
+      text: z.string().max(500).nullish(),
+      searchScope: searchScopeSchema.nullish(),
+      favorite: z.boolean().nullish()
     })
     .optional(),
   sortBy: sortBySchema.optional(),
@@ -58,6 +64,19 @@ export const setAutoDownloadSchema = z.object({
 export const setPlayedSchema = z.object({
   episodeId: idSchema,
   played: z.boolean()
+})
+
+export const setFavoriteSchema = z.object({
+  episodeId: idSchema,
+  favorite: z.boolean()
+})
+
+export const enqueueManySchema = z.object({
+  episodeIds: z.array(idSchema).max(5000)
+})
+
+export const openExternalSchema = z.object({
+  url: z.string().min(4).max(2048)
 })
 
 export const episodeIdSchema = z.object({
@@ -117,7 +136,14 @@ export const settingKeySchema = z.enum([
   'lastPlaybackSpeed',
   'defaultVolume',
   'checkUpdatesOnStartup',
-  'notifyOnNewEpisodes'
+  'notifyOnNewEpisodes',
+  'skipBackSecs',
+  'skipForwardSecs',
+  'autoDownloadOnSubscribe',
+  'autoDeletePlayed',
+  'periodicUpdateMinutes',
+  'voiceBoost',
+  'sidebarWidth'
 ])
 
 export const settingsSetSchema = z.object({

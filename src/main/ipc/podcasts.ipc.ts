@@ -45,16 +45,27 @@ export function registerPodcastHandlers(ctx: AppContext): void {
 
   ipcMain.handle(IPC.PODCAST_SUBSCRIBE, async (_event, raw: unknown) => {
     const { feedUrl } = subscribeSchema.parse(raw)
-    const { podcast, newEpisodeIds } = await subscribeToFeed(ctx, feedUrl)
-
-    // Auto-download the back catalogue when auto-download is on.
     const settings = ctx.getSettings()
-    if (settings.autoDownloadDefault) {
-      for (const id of newEpisodeIds) {
-        try {
-          ctx.downloads.enqueue(id)
-        } catch {
-          // Skip episodes with no media URL.
+    const { podcast, newEpisodeIds } = await subscribeToFeed(ctx, feedUrl, {
+      autoDownload: settings.autoDownloadDefault
+    })
+
+    if (newEpisodeIds.length > 0) {
+      const mode = settings.autoDownloadOnSubscribe
+      if (mode === 'all') {
+        ctx.downloads.enqueueMany(newEpisodeIds)
+      } else if (mode === 'latest') {
+        const newSet = new Set(newEpisodeIds)
+        const newest = ctx.episodes
+          .listForPodcast(podcast.id)
+          .find((ep) => newSet.has(ep.id) && Boolean(ep.media_url))
+        const targetId = newest?.id ?? newEpisodeIds[0]
+        if (targetId != null) {
+          try {
+            ctx.downloads.enqueue(targetId)
+          } catch {
+            // Skip if the latest episode has no media URL.
+          }
         }
       }
     }

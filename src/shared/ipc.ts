@@ -9,6 +9,7 @@ import type {
   DeleteDownloadsRequest,
   DownloadQueueItem,
   Episode,
+  EpisodeDetails,
   EpisodePage,
   EpisodeQuery,
   FeedSearchResult,
@@ -17,6 +18,7 @@ import type {
   ImportSummary,
   LibraryStats,
   MediaSource,
+  MenuAction,
   OperationResult,
   OpmlImportProgress,
   OpmlImportSummary,
@@ -37,8 +39,10 @@ export const IPC = {
 
   // Episodes
   EPISODES_QUERY: 'episodes:query',
+  EPISODES_GET_DETAILS: 'episodes:details',
   EPISODES_SET_PLAYED: 'episodes:setPlayed',
   EPISODES_SET_PLAYED_MANY: 'episodes:setPlayedMany',
+  EPISODES_SET_FAVORITE: 'episodes:setFavorite',
   EPISODES_CHAPTERS: 'episodes:chapters',
   EPISODES_YEARS: 'episodes:years',
   EPISODES_IN_PROGRESS: 'episodes:inProgress',
@@ -47,6 +51,7 @@ export const IPC = {
   // Play queue ("Up Next")
   QUEUE_LIST: 'queue:list',
   QUEUE_ADD: 'queue:add',
+  QUEUE_ADD_NEXT: 'queue:addNext',
   QUEUE_ADD_MANY: 'queue:addMany',
   QUEUE_REMOVE: 'queue:remove',
   QUEUE_CLEAR: 'queue:clear',
@@ -55,21 +60,32 @@ export const IPC = {
 
   // Updates
   UPDATES_CHECK: 'updates:check',
+  UPDATES_STARTED: 'updates:started',
   UPDATES_PROGRESS: 'updates:progress',
   UPDATES_COMPLETED: 'updates:completed',
 
   // Downloads
   DOWNLOADS_ENQUEUE: 'downloads:enqueue',
+  DOWNLOADS_ENQUEUE_MANY: 'downloads:enqueueMany',
   DOWNLOADS_ENQUEUE_PODCAST: 'downloads:enqueuePodcast',
   DOWNLOADS_PAUSE: 'downloads:pause',
+  DOWNLOADS_PAUSE_ALL: 'downloads:pauseAll',
   DOWNLOADS_RESUME: 'downloads:resume',
+  DOWNLOADS_RESUME_ALL: 'downloads:resumeAll',
   DOWNLOADS_CANCEL: 'downloads:cancel',
+  DOWNLOADS_CANCEL_ALL: 'downloads:cancelAll',
+  DOWNLOADS_RETRY_FAILED: 'downloads:retryFailed',
   DOWNLOADS_DELETE: 'downloads:delete',
   DOWNLOADS_REDOWNLOAD: 'downloads:redownload',
   DOWNLOADS_LIST: 'downloads:list',
   DOWNLOADS_LIST_DONE: 'downloads:listDone',
   DOWNLOADS_DELETE_MANY: 'downloads:deleteMany',
   DOWNLOADS_PROGRESS: 'downloads:progress',
+
+  // Shell
+  SHELL_REVEAL_FILE: 'shell:revealFile',
+  SHELL_OPEN_DOWNLOAD_DIR: 'shell:openDownloadDir',
+  SHELL_OPEN_EXTERNAL: 'shell:openExternal',
 
   // Library import
   LIBRARY_PICK_FOLDER: 'library:pickFolder',
@@ -93,6 +109,7 @@ export const IPC = {
   SETTINGS_GET_ALL: 'settings:getAll',
   APP_SET_THEME: 'app:setTheme',
   APP_OPEN_SETTINGS: 'app:open-settings',
+  APP_MENU_ACTION: 'app:menu-action',
 
   // Window
   WINDOW_MINIMIZE: 'window:minimize',
@@ -105,6 +122,9 @@ export type IpcChannel = (typeof IPC)[keyof typeof IPC]
 
 /** The complete API surface available to the renderer via `window.api`. */
 export interface JTunesApi {
+  /** Host OS platform identifier (`win32`, `darwin`, `linux`, ...). */
+  platform: string
+
   // Podcasts
   listPodcasts(includeInactive?: boolean): Promise<Podcast[]>
   subscribe(feedUrl: string): Promise<Podcast>
@@ -115,8 +135,10 @@ export interface JTunesApi {
 
   // Episodes
   queryEpisodes(query: EpisodeQuery): Promise<EpisodePage>
+  getEpisodeDetails(episodeId: number): Promise<EpisodeDetails | null>
   setPlayed(episodeId: number, played: boolean): Promise<void>
   setPlayedMany(request: BulkPlayedRequest): Promise<void>
+  setFavorite(episodeId: number, favorite: boolean): Promise<void>
   getChapters(episodeId: number): Promise<Chapter[]>
   listYears(): Promise<number[]>
   /** Episodes that were started but not finished, newest activity first. */
@@ -126,6 +148,7 @@ export interface JTunesApi {
   // Play queue
   listQueue(): Promise<Episode[]>
   addToQueue(episodeId: number): Promise<void>
+  addToQueueNext(episodeId: number): Promise<void>
   addManyToQueue(episodeIds: number[]): Promise<void>
   removeFromQueue(episodeId: number): Promise<void>
   clearQueue(): Promise<void>
@@ -138,11 +161,16 @@ export interface JTunesApi {
 
   // Downloads
   enqueueDownload(episodeId: number): Promise<void>
+  enqueueDownloads(episodeIds: number[]): Promise<void>
   enqueuePodcastDownloads(podcastId: number): Promise<void>
   pauseDownload(episodeId: number): Promise<void>
+  pauseAllDownloads(): Promise<void>
   resumeDownload(episodeId: number): Promise<void>
+  resumeAllDownloads(): Promise<void>
   /** Stops an in-progress or paused download and drops the partial file. */
   cancelDownload(episodeId: number): Promise<void>
+  cancelAllDownloads(): Promise<void>
+  retryFailedDownloads(): Promise<void>
   deleteDownload(episodeId: number, fileAction: FileAction): Promise<OperationResult>
   redownloadEpisode(episodeId: number): Promise<void>
   listDownloads(): Promise<DownloadQueueItem[]>
@@ -150,6 +178,11 @@ export interface JTunesApi {
   listDownloaded(): Promise<Episode[]>
   /** Deletes many downloads, or every download of one podcast. */
   deleteDownloads(request: DeleteDownloadsRequest): Promise<OperationResult>
+
+  // Shell helpers
+  revealEpisodeFile(episodeId: number): Promise<OperationResult>
+  openDownloadDir(): Promise<OperationResult>
+  openExternal(url: string): Promise<void>
 
   // Library import
   pickFolder(): Promise<string[]>
@@ -172,6 +205,8 @@ export interface JTunesApi {
   setTheme(theme: Theme): Promise<void>
   /** Raised by the main process when the user chooses Settings from the menu. */
   onSettingsOpen(cb: () => void): () => void
+  /** Raised by the main process when the user triggers a native application menu command. */
+  onMenuAction(cb: (action: MenuAction) => void): () => void
 
   // Window controls
   minimizeWindow(): Promise<void>
@@ -180,6 +215,7 @@ export interface JTunesApi {
   isMaximized(): Promise<boolean>
 
   // Event subscriptions
+  onUpdatesStarted(cb: () => void): () => void
   onUpdateProgress(cb: (p: UpdateProgress) => void): () => void
   onUpdatesCompleted(cb: (p: { added: number; feeds: number; errors: number }) => void): () => void
   onDownloadProgress(cb: (p: DownloadQueueItem) => void): () => void

@@ -1,27 +1,42 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useEpisodeStore } from '../../state/episodeStore'
+import { usePodcastStore } from '../../state/podcastStore'
+import { useUiStore } from '../../state/uiStore'
 import { EpisodeRow } from './EpisodeRow'
 import type { Episode } from '@shared/types'
 
-interface EpisodeListProps {
+export interface EpisodeListProps {
   onPlay: (episode: Episode) => void
   onLoadMore: () => void
+  onRequestDeleteDownload?: (episode: Episode) => void
 }
 
 /**
- * The episode list.
+ * The virtualised episode list.
  *
- * Rows are virtualised so only the visible window is in the DOM, which keeps
- * scrolling smooth with tens of thousands of episodes. The next page is
- * fetched when the user scrolls near the end of the loaded rows.
+ * Rows are virtualised so only the visible window is in the DOM, keeping
+ * scrolling smooth with tens of thousands of episodes. Supports arrow-key
+ * navigation, Shift+Click range selection, and distinct empty vs filtered states.
  */
-export function EpisodeList({ onPlay, onLoadMore }: EpisodeListProps): React.JSX.Element {
+export function EpisodeList({
+  onPlay,
+  onLoadMore,
+  onRequestDeleteDownload
+}: EpisodeListProps): React.JSX.Element {
   const episodes = useEpisodeStore((s) => s.episodes)
   const total = useEpisodeStore((s) => s.total)
   const loading = useEpisodeStore((s) => s.loading)
   const loadingMore = useEpisodeStore((s) => s.loadingMore)
   const hasMore = useEpisodeStore((s) => s.hasMore)
+
+  const podcastCount = usePodcastStore((s) => s.podcasts.length)
+
+  const searchTerm = useUiStore((s) => s.searchTerm)
+  const descriptionTerm = useUiStore((s) => s.descriptionTerm)
+  const year = useUiStore((s) => s.year)
+  const viewFilter = useUiStore((s) => s.viewFilter)
+  const clearFilters = useUiStore((s) => s.clearFilters)
 
   const scrollRef = useRef<HTMLDivElement>(null)
   /** Index of the row that currently owns the list's single tab stop. */
@@ -30,7 +45,7 @@ export function EpisodeList({ onPlay, onLoadMore }: EpisodeListProps): React.JSX
   const virtualizer = useVirtualizer({
     count: episodes.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 72,
+    estimateSize: () => 74,
     overscan: 12,
     getItemKey: (index) => episodes[index]?.id ?? index
   })
@@ -41,6 +56,17 @@ export function EpisodeList({ onPlay, onLoadMore }: EpisodeListProps): React.JSX
   useEffect(() => {
     setFocusedIndex((index) => Math.min(index, Math.max(0, episodes.length - 1)))
   }, [episodes.length])
+
+  /** Handles normal checkbox toggle and Shift+Click range selection. */
+  const handleSelectEpisode = useCallback((episodeId: number, shiftKey: boolean) => {
+    const ui = useUiStore.getState()
+    if (shiftKey) {
+      const ids = useEpisodeStore.getState().episodes.map((e) => e.id)
+      ui.selectEpisodeRange(ids, episodeId)
+    } else {
+      ui.toggleEpisodeSelected(episodeId)
+    }
+  }, [])
 
   /**
    * Arrow-key navigation across rows (roving tabindex).
@@ -100,13 +126,40 @@ export function EpisodeList({ onPlay, onLoadMore }: EpisodeListProps): React.JSX
   }
 
   if (episodes.length === 0) {
+    const hasActiveFilters =
+      searchTerm.trim().length > 0 ||
+      descriptionTerm.trim().length > 0 ||
+      year !== null ||
+      viewFilter !== 'all'
+
+    if (hasActiveFilters) {
+      return (
+        <div className="list-placeholder">
+          <h3>No matching episodes</h3>
+          <p>No episodes match your current search or filters.</p>
+          <button type="button" className="button button-primary" onClick={clearFilters}>
+            Clear filters
+          </button>
+        </div>
+      )
+    }
+
+    if (podcastCount === 0) {
+      return (
+        <div className="list-placeholder">
+          <h3>No episodes yet</h3>
+          <p>
+            Subscribe to a podcast, or import your existing library from the sidebar, to get
+            started.
+          </p>
+        </div>
+      )
+    }
+
     return (
       <div className="list-placeholder">
-        <h3>No episodes yet</h3>
-        <p>
-          Subscribe to a podcast, or import your existing library from the sidebar, to get
-          started.
-        </p>
+        <h3>No episodes found</h3>
+        <p>This podcast does not have any episodes yet.</p>
       </div>
     )
   }
@@ -140,7 +193,12 @@ export function EpisodeList({ onPlay, onLoadMore }: EpisodeListProps): React.JSX
                 transform: `translateY(${virtualRow.start}px)`
               }}
             >
-              <EpisodeRow episode={episode} onPlay={onPlay} />
+              <EpisodeRow
+                episode={episode}
+                onPlay={onPlay}
+                onSelect={handleSelectEpisode}
+                onRequestDeleteDownload={onRequestDeleteDownload}
+              />
             </div>
           )
         })}

@@ -57,9 +57,10 @@ export class UpdateService {
 
     try {
       const all = this.deps.podcasts.list(true)
-      const targets = podcastId
-        ? all.filter((p) => p.id === podcastId)
-        : all.filter((p) => p.isActive)
+      const isHttpFeed = (url: string): boolean => /^https?:\/\//i.test(url)
+      const targets = (
+        podcastId ? all.filter((p) => p.id === podcastId) : all.filter((p) => p.isActive)
+      ).filter((p) => isHttpFeed(p.feedUrl))
 
       const total = targets.length
       let done = 0

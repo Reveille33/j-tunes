@@ -35,6 +35,9 @@ export class AppContext {
   readonly downloads: DownloadManager
   readonly importer: Importer
 
+  private periodicUpdateTimer: ReturnType<typeof setInterval> | null = null
+  private periodicUpdateRunner: (() => void) | null = null
+
   constructor(private readonly emitToRenderer: (channel: string, payload: unknown) => void) {
     this.db = getDb()
     this.podcasts = new PodcastRepo(this.db)
@@ -62,17 +65,10 @@ export class AppContext {
       episodes: this.episodes,
       onProgress: (progress: UpdateProgress) => this.emit('updates:progress', progress),
       onNewEpisodes: (podcast, episodeIds) => {
-        // Auto-download new episodes when enabled for this podcast or globally.
-        const settings = this.getSettings()
-        const shouldDownload = podcast.autoDownload && settings.autoDownloadDefault
-        if (!shouldDownload) return
-        for (const id of episodeIds) {
-          try {
-            this.downloads.enqueue(id)
-          } catch {
-            // An episode without a media URL cannot be downloaded.
-          }
-        }
+        // Per-podcast autoDownload is authoritative; autoDownloadDefault sets
+        // the initial flag when subscribing to new podcasts.
+        if (!podcast.autoDownload) return
+        this.downloads.enqueueMany(episodeIds)
       }
     })
 
@@ -103,6 +99,50 @@ export class AppContext {
   /** The directory downloads are written to. */
   getDownloadDir(): string {
     return this.getSettings().downloadDir || defaultDownloadDir()
+  }
+
+  /**
+   * All download directories (current, default, and previously configured)
+   * authorized for local playback and file reveal.
+   */
+  getAllowedDownloadDirs(): string[] {
+    return Array.from(
+      new Set(
+        [
+          this.getDownloadDir(),
+          defaultDownloadDir(),
+          ...this.settings.getAllowedDownloadDirs()
+        ].filter(Boolean)
+      )
+    )
+  }
+
+  /** Starts (or restarts) the periodic background feed refresh timer. */
+  startPeriodicUpdates(runner: () => void): void {
+    this.periodicUpdateRunner = runner
+    this.reschedulePeriodicUpdates()
+  }
+
+  /** Reschedules the periodic update timer using the current setting. */
+  reschedulePeriodicUpdates(): void {
+    this.stopPeriodicUpdates()
+    if (!this.periodicUpdateRunner) return
+    const minutes = this.getSettings().periodicUpdateMinutes
+    if (!Number.isFinite(minutes) || minutes <= 0) return
+    const intervalMs = Math.max(1, Math.round(minutes)) * 60_000
+    const runner = this.periodicUpdateRunner
+    this.periodicUpdateTimer = setInterval(() => {
+      runner()
+    }, intervalMs)
+    this.periodicUpdateTimer.unref?.()
+  }
+
+  /** Stops the periodic background update timer if active. */
+  stopPeriodicUpdates(): void {
+    if (this.periodicUpdateTimer) {
+      clearInterval(this.periodicUpdateTimer)
+      this.periodicUpdateTimer = null
+    }
   }
 
   /** Sends an event to the renderer. */

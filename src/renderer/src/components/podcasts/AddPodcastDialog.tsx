@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react'
 import { useUiStore } from '../../state/uiStore'
 import { usePodcastStore } from '../../state/podcastStore'
 import { useEscapeKey } from '../../hooks/useEscapeKey'
+import { IconX } from '../Icons'
 import type { FeedSearchResult } from '@shared/types'
 
-interface AddPodcastDialogProps {
+export interface AddPodcastDialogProps {
   onClose: () => void
   onSubscribed?: () => void
 }
@@ -13,7 +14,10 @@ interface AddPodcastDialogProps {
  * Subscribe to a podcast, either by pasting a feed URL or by searching the
  * built-in directory.
  */
-export function AddPodcastDialog({ onClose, onSubscribed }: AddPodcastDialogProps): React.JSX.Element {
+export function AddPodcastDialog({
+  onClose,
+  onSubscribed
+}: AddPodcastDialogProps): React.JSX.Element {
   const setPodcasts = usePodcastStore((s) => s.setPodcasts)
   const podcasts = usePodcastStore((s) => s.podcasts)
   const showToast = useUiStore((s) => s.showToast)
@@ -72,12 +76,24 @@ export function AddPodcastDialog({ onClose, onSubscribed }: AddPodcastDialogProp
   }
 
   return (
-    <div className="dialog-backdrop" onClick={onClose}>
-      <div className="dialog" onClick={(event) => event.stopPropagation()}>
+    <div className="dialog-backdrop" onClick={subscribing ? undefined : onClose}>
+      <div
+        className="dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="add-podcast-title"
+        onClick={(event) => event.stopPropagation()}
+      >
         <div className="dialog-header">
-          <h2>Add a podcast</h2>
-          <button className="icon-button" onClick={onClose} aria-label="Close">
-            ×
+          <h2 id="add-podcast-title">Add a podcast</h2>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={onClose}
+            disabled={subscribing}
+            aria-label="Close"
+          >
+            <IconX size={16} />
           </button>
         </div>
 
@@ -95,10 +111,13 @@ export function AddPodcastDialog({ onClose, onSubscribed }: AddPodcastDialogProp
                 value={feedUrl}
                 onChange={(event) => setFeedUrl(event.target.value)}
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter' && feedUrl.trim()) void subscribe(feedUrl.trim())
+                  if (event.key === 'Enter' && feedUrl.trim() && !subscribing) {
+                    void subscribe(feedUrl.trim())
+                  }
                 }}
               />
               <button
+                type="button"
                 className="button button-primary"
                 disabled={!feedUrl.trim() || subscribing}
                 onClick={() => void subscribe(feedUrl.trim())}
@@ -129,6 +148,7 @@ export function AddPodcastDialog({ onClose, onSubscribed }: AddPodcastDialogProp
                 {results.map((result) => (
                   <li key={result.feedUrl}>
                     <button
+                      type="button"
                       className="feed-result"
                       onClick={() => void subscribe(result.feedUrl)}
                       disabled={subscribing}
