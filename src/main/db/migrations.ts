@@ -259,6 +259,8 @@ ALTER TABLE episodes ADD COLUMN release_precision TEXT;
   },
   {
     version: '008_favorites',
+    // 004_polish_features, from the pre-merge overhaul build, already added
+    // this column and index. ADD COLUMN is skipped when favorite exists.
     sql: `
 ALTER TABLE episodes ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS idx_episodes_favorite ON episodes(favorite);
