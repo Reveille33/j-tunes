@@ -17,6 +17,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   downloadDir: '',
   autoDownloadDefault: true,
   globalDescriptionsVisible: false,
+  showFullDescriptions: false,
   lastPlaybackSpeed: 1,
   defaultVolume: 1,
   checkUpdatesOnStartup: true,
@@ -82,6 +83,7 @@ export class SettingsRepo {
         map.get('globalDescriptionsVisible'),
         defaults.globalDescriptionsVisible
       ),
+      showFullDescriptions: parseBool(map.get('showFullDescriptions'), defaults.showFullDescriptions),
       lastPlaybackSpeed: parseNumber(map.get('lastPlaybackSpeed'), defaults.lastPlaybackSpeed),
       defaultVolume: parseNumber(map.get('defaultVolume'), defaults.defaultVolume),
       checkUpdatesOnStartup: parseBool(

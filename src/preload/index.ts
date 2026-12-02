@@ -1,5 +1,7 @@
 import { contextBridge, ipcRenderer, IpcRendererEvent } from 'electron'
 import { IPC } from '@shared/ipc'
+import { applyDocumentTheme, themeFromArgv } from '@shared/themeArg'
+import type { ThemeDocument } from '@shared/themeArg'
 import type {
   AppSettings,
   BulkPlayedRequest,
@@ -14,17 +16,28 @@ import type {
   FileAction,
   ImportProgress,
   ImportSummary,
+  ItunesImportSummary,
+  ItunesLibraryPreview,
   LibraryStats,
   MediaSource,
   MenuAction,
   OperationResult,
   OpmlImportProgress,
   OpmlImportSummary,
+  PlaylistAddResult,
+  ScanProgress,
+  PlaylistDetail,
+  PlaylistSummary,
   Podcast,
+  PodcastFolder,
   StorageSummary,
   Theme,
   UpdateProgress
 } from '@shared/types'
+import type { PlaylistAddInput } from '@shared/validation'
+
+const initialTheme = themeFromArgv(process.argv) ?? 'dark'
+contextBridge.exposeInMainWorld('jTunesInitialTheme', initialTheme)
 
 /**
  * Subscribes to a main-process event and returns an unsubscribe function.
@@ -54,6 +67,14 @@ const api = {
     ipcRenderer.invoke(IPC.PODCAST_SET_AUTO_DOWNLOAD, { podcastId, autoDownload }),
   searchFeed: (query: string, limit?: number): Promise<FeedSearchResult[]> =>
     ipcRenderer.invoke(IPC.PODCAST_SEARCH_FEED, { query, limit }),
+  listPodcastFolders: (podcastId: number): Promise<PodcastFolder[]> =>
+    ipcRenderer.invoke(IPC.PODCAST_FOLDERS_LIST, { podcastId }),
+  addPodcastFolder: (podcastId: number, path: string): Promise<PodcastFolder> =>
+    ipcRenderer.invoke(IPC.PODCAST_FOLDERS_ADD, { podcastId, path }),
+  removePodcastFolder: (folderId: number): Promise<void> =>
+    ipcRenderer.invoke(IPC.PODCAST_FOLDERS_REMOVE, { folderId }),
+  addLocalPodcast: (title: string, path: string): Promise<Podcast> =>
+    ipcRenderer.invoke(IPC.PODCAST_ADD_LOCAL, { title, path }),
 
   // Episodes
   queryEpisodes: (query: EpisodeQuery): Promise<EpisodePage> =>
@@ -68,7 +89,8 @@ const api = {
     ipcRenderer.invoke(IPC.EPISODES_SET_FAVORITE, { episodeId, favorite }),
   getChapters: (episodeId: number): Promise<Chapter[]> =>
     ipcRenderer.invoke(IPC.EPISODES_CHAPTERS, { episodeId }),
-  listYears: (): Promise<number[]> => ipcRenderer.invoke(IPC.EPISODES_YEARS),
+  listYears: (podcastId?: number | null): Promise<number[]> =>
+    ipcRenderer.invoke(IPC.EPISODES_YEARS, podcastId ?? null),
   listInProgress: (): Promise<Episode[]> => ipcRenderer.invoke(IPC.EPISODES_IN_PROGRESS),
   getMediaSource: (episodeId: number): Promise<MediaSource> =>
     ipcRenderer.invoke(IPC.EPISODE_MEDIA_URL, { episodeId }),
@@ -88,6 +110,21 @@ const api = {
     ipcRenderer.invoke(IPC.QUEUE_REORDER, { episodeIds }),
   autoAdvance: (episodeId: number): Promise<Episode | null> =>
     ipcRenderer.invoke(IPC.QUEUE_NEXT, { episodeId }),
+
+  // Playlists
+  listPlaylists: (): Promise<PlaylistSummary[]> => ipcRenderer.invoke(IPC.PLAYLISTS_LIST),
+  getPlaylist: (playlistId: number): Promise<PlaylistDetail> =>
+    ipcRenderer.invoke(IPC.PLAYLISTS_GET, { playlistId }),
+  removeFromPlaylist: (playlistId: number, episodeId: number): Promise<void> =>
+    ipcRenderer.invoke(IPC.PLAYLISTS_REMOVE, { playlistId, episodeId }),
+  addToPlaylist: (input: PlaylistAddInput): Promise<PlaylistAddResult> =>
+    ipcRenderer.invoke(IPC.PLAYLISTS_ADD, input),
+  showEpisodeMenu: (episodeIds: number[]): Promise<void> =>
+    ipcRenderer.invoke(IPC.EPISODES_CONTEXT_MENU, { episodeIds }),
+  onPlaylistAddExisting: (cb: (request: { playlistId: number; episodeIds: number[] }) => void) =>
+    subscribe(IPC.PLAYLISTS_ADD_EXISTING, cb),
+  onNewPlaylist: (cb: (request: { episodeIds: number[] }) => void) =>
+    subscribe(IPC.PLAYLISTS_PROMPT_NEW, cb),
 
   // Updates
   checkForUpdates: (podcastId?: number): Promise<void> =>
@@ -138,6 +175,10 @@ const api = {
   importOpml: (): Promise<OpmlImportSummary | null> =>
     ipcRenderer.invoke(IPC.LIBRARY_IMPORT_OPML),
   cancelOpmlImport: (): Promise<void> => ipcRenderer.invoke(IPC.LIBRARY_CANCEL_OPML),
+  previewItunesLibrary: (): Promise<ItunesLibraryPreview | null> =>
+    ipcRenderer.invoke(IPC.LIBRARY_ITUNES_PREVIEW),
+  importItunesLibrary: (filePath: string): Promise<ItunesImportSummary> =>
+    ipcRenderer.invoke(IPC.LIBRARY_ITUNES_IMPORT, { filePath }),
 
   // Player
   savePlaybackPosition: (episodeId: number, position: number, duration: number): Promise<void> =>
@@ -171,6 +212,7 @@ const api = {
   onImportDone: (cb: (p: ImportSummary) => void) => subscribe(IPC.LIBRARY_IMPORT_DONE, cb),
   onOpmlProgress: (cb: (p: OpmlImportProgress) => void) =>
     subscribe(IPC.LIBRARY_OPML_PROGRESS, cb),
+  onScanProgress: (cb: (p: ScanProgress) => void) => subscribe(IPC.SCAN_PROGRESS, cb),
   onSettingsOpen: (cb: () => void) => subscribe(IPC.APP_OPEN_SETTINGS, cb),
   onMenuAction: (cb: (action: MenuAction) => void) => subscribe(IPC.APP_MENU_ACTION, cb)
 }
@@ -178,3 +220,8 @@ const api = {
 export type JTunesApi = typeof api
 
 contextBridge.exposeInMainWorld('api', api)
+
+// The preload project is typechecked without the DOM lib. Apply the theme
+// only after the bridge exists, and only once the root element is there.
+const page = globalThis as typeof globalThis & { document: ThemeDocument }
+applyDocumentTheme(page.document, initialTheme)

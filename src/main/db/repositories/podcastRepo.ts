@@ -3,7 +3,7 @@ import type { Podcast } from '@shared/types'
 
 interface PodcastRow {
   id: number
-  feed_url: string
+  feed_url: string | null
   title: string
   author: string | null
   description: string | null
@@ -13,6 +13,7 @@ interface PodcastRow {
   language: string | null
   link: string | null
   last_checked_at: number | null
+  last_error: string | null
   last_episode_at: number | null
   episode_count: number
   unplayed_count: number
@@ -40,6 +41,7 @@ function toPodcast(row: PodcastRow): Podcast {
     language: row.language,
     link: row.link,
     lastCheckedAt: row.last_checked_at,
+    lastError: row.last_error,
     lastEpisodeAt: row.last_episode_at,
     episodeCount: row.episode_count,
     unplayedCount: row.unplayed_count ?? 0,
@@ -83,7 +85,7 @@ export class PodcastRepo {
   }
 
   create(input: {
-    feedUrl: string
+    feedUrl: string | null
     title: string
     author?: string | null
     description?: string | null
@@ -175,6 +177,10 @@ export class PodcastRepo {
         etag: meta.etag ?? null,
         lastModified: meta.lastModified ?? null
       })
+  }
+
+  setLastError(id: number, message: string | null): void {
+    this.db.prepare('UPDATE podcasts SET last_error = ? WHERE id = ?').run(message, id)
   }
 
   setChecked(id: number, etag: string | null, lastModified: string | null): void {

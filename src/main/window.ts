@@ -1,4 +1,5 @@
 import { BrowserWindow, nativeTheme, screen, shell } from 'electron'
+import { themeArgument } from '@shared/themeArg'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Theme } from '@shared/types'
@@ -71,6 +72,7 @@ export function createWindow(options: {
     autoHideMenuBar: false,
     webPreferences: {
       preload: options.preloadPath,
+      additionalArguments: [themeArgument(options.theme)],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,

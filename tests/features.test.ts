@@ -350,14 +350,14 @@ describe('queue, chapters, stats and bulk actions', () => {
 
     const service = new UpdateService({ podcasts, episodes })
 
-    // Checking all feeds skips the import:// podcast without calling fetchFeed.
+    // The show is still visited so its folders can be scanned, but the
+    // import:// URL is not fetched.
     const allOutcome = await service.check()
-    expect(allOutcome).toEqual({ feeds: 0, added: 0, errors: 0 })
+    expect(allOutcome).toEqual({ feeds: 1, added: 0, errors: 0 })
     expect(fetchFeed).not.toHaveBeenCalled()
 
-    // Explicitly targeting the import:// podcast also skips cleanly with 0 errors.
     const singleOutcome = await service.check(legacy.id)
-    expect(singleOutcome).toEqual({ feeds: 0, added: 0, errors: 0 })
+    expect(singleOutcome).toEqual({ feeds: 1, added: 0, errors: 0 })
     expect(fetchFeed).not.toHaveBeenCalled()
   })
 })

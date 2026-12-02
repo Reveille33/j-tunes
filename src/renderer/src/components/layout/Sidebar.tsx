@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { useUiStore } from '../../state/uiStore'
 import type { PodcastSort, ViewFilter } from '../../state/uiStore'
 import { usePodcastStore } from '../../state/podcastStore'
+import { usePlaylistStore } from '../../state/playlistStore'
 import {
   IconBarChart,
   IconCircle,
@@ -51,7 +52,11 @@ export function Sidebar({ onAddPodcast }: SidebarProps): React.JSX.Element {
   const sidebarWidth = useUiStore((s) => s.sidebarWidth)
   const setSidebarWidth = useUiStore((s) => s.setSidebarWidth)
   const selectedPodcastId = useUiStore((s) => s.selectedPodcastId)
+  const selectedPlaylistId = useUiStore((s) => s.selectedPlaylistId)
   const selectPodcast = useUiStore((s) => s.selectPodcast)
+  const selectPlaylist = useUiStore((s) => s.selectPlaylist)
+  const playlists = usePlaylistStore((s) => s.playlists)
+  const setItunesImportOpen = useUiStore((s) => s.setItunesImportOpen)
   const viewFilter = useUiStore((s) => s.viewFilter)
   const setViewFilter = useUiStore((s) => s.setViewFilter)
   const podcastSort = useUiStore((s) => s.podcastSort)
@@ -276,7 +281,46 @@ export function Sidebar({ onAddPodcast }: SidebarProps): React.JSX.Element {
         </div>
       </div>
 
+      <div className="sidebar-section sidebar-section-playlists">
+        <div className="sidebar-section-header">
+          <span>Playlists</span>
+        </div>
+        {playlists.length === 0 ? (
+          <p className="sidebar-empty">No playlists yet.</p>
+        ) : (
+          <ul className="sidebar-list">
+            {playlists.map((playlist) => (
+              <li key={playlist.id}>
+                <button
+                  type="button"
+                  className={`sidebar-item${selectedPlaylistId === playlist.id ? ' is-active' : ''}`}
+                  onClick={() => selectPlaylist(playlist.id)}
+                  title={playlist.name}
+                >
+                  <span className="sidebar-item-icon" aria-hidden="true">
+                    <IconList size={15} />
+                  </span>
+                  <span className="sidebar-item-label truncate">{playlist.name}</span>
+                  <span className="sidebar-item-count">{playlist.episodeCount}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
       <div className="sidebar-section sidebar-section-bottom">
+        <button
+          type="button"
+          className="sidebar-item"
+          onClick={() => setItunesImportOpen(true)}
+        >
+          <span className="sidebar-item-icon" aria-hidden="true">
+            <IconMusic size={15} />
+          </span>
+          <span className="sidebar-item-label">Import iTunes Library…</span>
+        </button>
+
         <button
           type="button"
           className="sidebar-item"

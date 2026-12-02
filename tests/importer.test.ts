@@ -188,6 +188,7 @@ describe('Importer service', () => {
     const fresh = podcasts.getById(importedPodcast!.id)!
     expect(fresh.episodeCount).toBe(2)
     expect(fresh.unplayedCount).toBe(2)
-    expect(fresh.lastEpisodeAt).toBe(new Date(2021, 0, 1).getTime())
+    // A year-only tag is stored as noon UTC on January 1, not local midnight.
+    expect(fresh.lastEpisodeAt).toBe(Date.UTC(2021, 0, 1, 12))
   })
 })

@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { defaultSortDirection } from '@shared/sortDirection'
 import type { Episode, Podcast, SearchScope, SortBy, SortDirection, Theme } from '@shared/types'
 
 export type { SearchScope }
@@ -24,10 +25,13 @@ interface UiState {
   descriptionTerm: string
   /** Whether descriptions are shown in the list at all. */
   descriptionsVisible: boolean
+  /** Whether shown descriptions skip the line clamp and height cap. */
+  descriptionsFull: boolean
   /** Ids of episodes whose description is expanded. */
   expandedEpisodes: Set<number>
   sidebarWidth: number
   selectedPodcastId: number | null
+  selectedPlaylistId: number | null
   rightDrawer: RightDrawerTab | null
   detailEpisodeId: number | null
   settingsLoaded: boolean
@@ -37,6 +41,7 @@ interface UiState {
   isStatsOpen: boolean
   isStorageOpen: boolean
   isOpmlImportOpen: boolean
+  isItunesImportOpen: boolean
   isPaletteOpen: boolean
   isShortcutsOpen: boolean
   /** Episodes ticked for a bulk action. */
@@ -55,9 +60,11 @@ interface UiState {
   setYear: (year: number | null) => void
   setDescriptionTerm: (term: string) => void
   setDescriptionsVisible: (visible: boolean) => void
+  setDescriptionsFull: (full: boolean) => void
   toggleEpisodeExpanded: (episodeId: number) => void
   setSidebarWidth: (width: number) => void
   selectPodcast: (podcastId: number | null) => void
+  selectPlaylist: (playlistId: number | null) => void
   openEpisodeDetails: (episodeId: number) => void
   toggleRightDrawer: (tab: RightDrawerTab) => void
   closeRightDrawer: () => void
@@ -68,6 +75,7 @@ interface UiState {
   setStatsOpen: (open: boolean) => void
   setStorageOpen: (open: boolean) => void
   setOpmlImportOpen: (open: boolean) => void
+  setItunesImportOpen: (open: boolean) => void
   setPaletteOpen: (open: boolean) => void
   setShortcutsOpen: (open: boolean) => void
   toggleEpisodeSelected: (episodeId: number) => void
@@ -81,15 +89,13 @@ interface UiState {
   hideToast: () => void
 }
 
-function defaultDirectionForSort(sortBy: SortBy): SortDirection {
-  if (sortBy === 'relevance' || sortBy === 'title' || sortBy === 'podcast') {
-    return 'asc'
-  }
-  return 'desc'
+function themeBeforePaint(): Theme {
+  const injected = (globalThis as { jTunesInitialTheme?: unknown }).jTunesInitialTheme
+  return injected === 'light' ? 'light' : 'dark'
 }
 
 export const useUiStore = create<UiState>((set) => ({
-  theme: 'dark',
+  theme: themeBeforePaint(),
   searchTerm: '',
   searchScope: 'all',
   sortBy: 'release_date',
@@ -100,9 +106,11 @@ export const useUiStore = create<UiState>((set) => ({
   year: null,
   descriptionTerm: '',
   descriptionsVisible: false,
+  descriptionsFull: false,
   expandedEpisodes: new Set<number>(),
   sidebarWidth: 260,
   selectedPodcastId: null,
+  selectedPlaylistId: null,
   rightDrawer: null,
   detailEpisodeId: null,
   settingsLoaded: false,
@@ -112,6 +120,7 @@ export const useUiStore = create<UiState>((set) => ({
   isStatsOpen: false,
   isStorageOpen: false,
   isOpmlImportOpen: false,
+  isItunesImportOpen: false,
   isPaletteOpen: false,
   isShortcutsOpen: false,
   selectedEpisodeIds: new Set<number>(),
@@ -137,7 +146,7 @@ export const useUiStore = create<UiState>((set) => ({
   setSortBy: (sortBy) =>
     set((state) => ({
       sortBy,
-      direction: defaultDirectionForSort(sortBy),
+      direction: defaultSortDirection(sortBy),
       userPickedSortWhileSearching:
         state.searchTerm.trim().length > 0 ? true : state.userPickedSortWhileSearching
     })),
@@ -148,6 +157,7 @@ export const useUiStore = create<UiState>((set) => ({
   setYear: (year) => set({ year }),
   setDescriptionTerm: (descriptionTerm) => set({ descriptionTerm }),
   setDescriptionsVisible: (descriptionsVisible) => set({ descriptionsVisible }),
+  setDescriptionsFull: (descriptionsFull) => set({ descriptionsFull }),
   toggleEpisodeExpanded: (episodeId) =>
     set((state) => {
       const next = new Set(state.expandedEpisodes)
@@ -156,9 +166,9 @@ export const useUiStore = create<UiState>((set) => ({
       return { expandedEpisodes: next }
     }),
   setSidebarWidth: (sidebarWidth) => set({ sidebarWidth }),
-  selectPodcast: (selectedPodcastId) => set({ selectedPodcastId }),
-  openEpisodeDetails: (episodeId) =>
-    set({ detailEpisodeId: episodeId, rightDrawer: 'details' }),
+  selectPodcast: (selectedPodcastId) => set({ selectedPodcastId, selectedPlaylistId: null }),
+  selectPlaylist: (selectedPlaylistId) => set({ selectedPlaylistId, selectedPodcastId: null }),
+  openEpisodeDetails: (episodeId) => set({ detailEpisodeId: episodeId, rightDrawer: 'details' }),
   toggleRightDrawer: (tab) =>
     set((state) => ({ rightDrawer: state.rightDrawer === tab ? null : tab })),
   closeRightDrawer: () => set({ rightDrawer: null }),
@@ -169,6 +179,7 @@ export const useUiStore = create<UiState>((set) => ({
   setStatsOpen: (isStatsOpen) => set({ isStatsOpen }),
   setStorageOpen: (isStorageOpen) => set({ isStorageOpen }),
   setOpmlImportOpen: (isOpmlImportOpen) => set({ isOpmlImportOpen }),
+  setItunesImportOpen: (isItunesImportOpen) => set({ isItunesImportOpen }),
   setPaletteOpen: (isPaletteOpen) => set({ isPaletteOpen }),
   setShortcutsOpen: (isShortcutsOpen) => set({ isShortcutsOpen }),
   toggleEpisodeSelected: (episodeId) =>

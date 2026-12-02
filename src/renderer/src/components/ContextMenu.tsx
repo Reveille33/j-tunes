@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { openEpisodePlaylistMenu } from '../playlistActions'
 import { useUiStore } from '../state/uiStore'
 import { useEpisodeStore } from '../state/episodeStore'
 import { usePodcastStore } from '../state/podcastStore'
@@ -12,6 +13,7 @@ import {
   IconExternalLink,
   IconFolderOpen,
   IconInfo,
+  IconList,
   IconListMusic,
   IconPause,
   IconPlay,
@@ -251,6 +253,22 @@ export function ContextMenu({
           <span>Add to Up Next</span>
         </button>
 
+        <button
+          type="button"
+          className="context-menu-item"
+          role="menuitem"
+          onClick={() => {
+            const selected = useUiStore.getState().selectedEpisodeIds
+            closeContextMenu()
+            openEpisodePlaylistMenu(episode.id, selected)
+          }}
+        >
+          <span className="context-menu-icon">
+            <IconList size={15} />
+          </span>
+          <span>Add to playlist</span>
+        </button>
+
         <div className="context-menu-separator" role="separator" />
 
         <button
@@ -463,7 +481,7 @@ export function ContextMenu({
 
   // Podcast context menu
   const podcast = livePodcast ?? menu.podcast
-  const isLocalImport = podcast.feedUrl.startsWith('import://')
+  const isLocalImport = podcast.feedUrl == null || podcast.feedUrl.startsWith('import://')
   const hasFeedUrl = isHttpUrl(podcast.feedUrl)
   const hasWebsite = isHttpUrl(podcast.link)
 
@@ -569,7 +587,7 @@ export function ContextMenu({
           role="menuitem"
           onClick={() =>
             runAndClose(async () => {
-              await navigator.clipboard.writeText(podcast.feedUrl)
+              if (podcast.feedUrl) await navigator.clipboard.writeText(podcast.feedUrl)
               showToast('Feed URL copied to clipboard', 'success')
             })
           }

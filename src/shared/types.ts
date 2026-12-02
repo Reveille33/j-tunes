@@ -2,6 +2,7 @@
  * Shared domain types for j-Tunes.
  * Imported by both the Electron main process and the React renderer.
  */
+import type { ReleasePrecision } from './releaseDate'
 
 /** Download lifecycle for a single episode. */
 export type DownloadState = 'none' | 'queued' | 'downloading' | 'paused' | 'done' | 'error'
@@ -46,7 +47,8 @@ export type SortDirection = 'asc' | 'desc'
 /** A subscribed podcast. */
 export interface Podcast {
   id: number
-  feedUrl: string
+  /** Null for a local-only show. Older imports keep their `import://` value. */
+  feedUrl: string | null
   title: string
   author: string | null
   description: string | null
@@ -56,6 +58,8 @@ export interface Podcast {
   language: string | null
   link: string | null
   lastCheckedAt: number | null
+  /** Set when the latest feed refresh failed. Cleared on the next success. */
+  lastError: string | null
   lastEpisodeAt: number | null
   episodeCount: number
   unplayedCount: number
@@ -78,6 +82,8 @@ export interface Episode {
   mediaType: string | null
   durationSecs: number | null
   releaseDate: number | null
+  /** How much of `releaseDate` was actually known. Null on older rows. */
+  releasePrecision: ReleasePrecision | null
   episodeNumber: number | null
   seasonNumber: number | null
   artworkUrl: string | null
@@ -162,6 +168,34 @@ export interface ParsedEpisode {
   artworkUrl: string | null
   /** Link to a Podcast 2.0 chapters document, when the feed advertises one. */
   chaptersUrl?: string | null
+}
+
+/** An extra on-disk location for a podcast. Not the app download directory. */
+export interface PodcastFolder {
+  id: number
+  podcastId: number
+  path: string
+  createdAt: number
+}
+
+/** A saved playlist, without its episode rows. */
+export interface PlaylistSummary {
+  id: number
+  name: string
+  episodeCount: number
+}
+
+/** A playlist opened in the main view, episodes in saved order. */
+export interface PlaylistDetail {
+  playlist: PlaylistSummary
+  episodes: Episode[]
+}
+
+/** How many episodes an add actually inserted. Duplicates are skipped. */
+export interface PlaylistAddResult {
+  playlist: PlaylistSummary
+  added: number
+  skipped: number
 }
 
 /** A chapter marker inside an episode. */
@@ -285,6 +319,43 @@ export interface OpmlImportSummary {
   failed: number
 }
 
+/** Live progress for a folder scan or an iTunes import. */
+export type ScanProgressKind = 'folder' | 'itunes'
+
+/** `counting` is the directory walk; `done` is the last event for that job. */
+export type ScanProgressPhase = 'counting' | 'scanning' | 'importing' | 'done'
+
+export interface ScanProgress {
+  kind: ScanProgressKind
+  /** The folder row this event belongs to. Set for folder scans. */
+  folderPath?: string
+  done: number
+  total: number
+  phase: ScanProgressPhase
+  /** Episodes inserted by this folder. Present on the final folder event. */
+  added?: number
+}
+
+/** Result of previewing or importing an iTunes library. Preview writes nothing. */
+export interface ItunesImportSummary {
+  showsCreated: number
+  showsMatched: number
+  episodesCreated: number
+  episodesMatched: number
+  /** Newly created episodes written as played. */
+  played: number
+  /** Incoming episodes with no file on disk, including http locations. */
+  missingFiles: number
+  /** Shows that carried an http(s) feed URL. The URL is not written. */
+  feedUrlsSeen: number
+}
+
+/** A chosen Library.xml and the preview of importing it. */
+export interface ItunesLibraryPreview {
+  filePath: string
+  summary: ItunesImportSummary
+}
+
 /** A playable media source handed to the renderer. */
 export interface MediaSource {
   url: string
@@ -326,6 +397,8 @@ export interface AppSettings {
   downloadDir: string
   autoDownloadDefault: boolean
   globalDescriptionsVisible: boolean
+  /** Render episode and podcast descriptions without the line clamp. */
+  showFullDescriptions: boolean
   lastPlaybackSpeed: number
   defaultVolume: number
   checkUpdatesOnStartup: boolean

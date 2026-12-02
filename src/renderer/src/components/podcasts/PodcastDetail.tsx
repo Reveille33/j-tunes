@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { usePodcastStore } from '../../state/podcastStore'
 import { useUiStore } from '../../state/uiStore'
 import { formatDate } from '../../utils/format'
+import { podcastDescriptionClamped } from '@shared/descriptionDisplay'
+import { scanProgressLabel } from '@shared/scanProgress'
 import {
   IconCheckCircle,
   IconCircle,
@@ -13,7 +15,7 @@ import {
   IconRefresh,
   IconTrash
 } from '../Icons'
-import type { Podcast } from '@shared/types'
+import type { Podcast, PodcastFolder } from '@shared/types'
 
 export interface PodcastDetailProps {
   podcast: Podcast
@@ -43,16 +45,20 @@ export function PodcastDetail({
 }: PodcastDetailProps): React.JSX.Element {
   const updatePodcast = usePodcastStore((s) => s.updatePodcast)
   const showToast = useUiStore((s) => s.showToast)
+  const descriptionsFull = useUiStore((s) => s.descriptionsFull)
 
   const [busy, setBusy] = useState(false)
   const [queueingAll, setQueueingAll] = useState(false)
   const [descExpanded, setDescExpanded] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const [artFailed, setArtFailed] = useState(false)
+  const [folders, setFolders] = useState<PodcastFolder[] | null>(null)
+  const [foldersBusy, setFoldersBusy] = useState(false)
+  const [scanLines, setScanLines] = useState<Record<string, string>>({})
 
   const menuContainerRef = useRef<HTMLDivElement>(null)
 
-  const isLocalImport = podcast.feedUrl.startsWith('import://')
+  const isLocalImport = podcast.feedUrl == null || podcast.feedUrl.startsWith('import://')
   const hasFeedUrl = isHttpUrl(podcast.feedUrl)
   const hasWebsite = isHttpUrl(podcast.link)
   const descriptionLong = Boolean(podcast.description && podcast.description.length > 180)
@@ -61,7 +67,42 @@ export function PodcastDetail({
     setDescExpanded(false)
     setMenuOpen(false)
     setArtFailed(false)
+    setScanLines({})
   }, [podcast.id])
+
+  useEffect(() => {
+    return window.api.onScanProgress((progress) => {
+      if (progress.kind !== 'folder' || !progress.folderPath) return
+      const label = scanProgressLabel(progress)
+      const path = progress.folderPath
+      setScanLines((current) => {
+        if (!label) {
+          if (!(path in current)) return current
+          const next = { ...current }
+          delete next[path]
+          return next
+        }
+        if (current[path] === label) return current
+        return { ...current, [path]: label }
+      })
+    })
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    setFolders(null)
+    void window.api
+      .listPodcastFolders(podcast.id)
+      .then((rows) => {
+        if (!cancelled) setFolders(rows)
+      })
+      .catch((error: Error) => {
+        if (!cancelled) showToast(error.message, 'error')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [podcast.id, showToast])
 
   // Close overflow menu on outside click or Escape.
   useEffect(() => {
@@ -137,8 +178,43 @@ export function PodcastDetail({
     }
   }
 
+  const addFolder = async () => {
+    setFoldersBusy(true)
+    try {
+      const picked = await window.api.pickFolder()
+      for (const path of picked) {
+        await window.api.addPodcastFolder(podcast.id, path)
+      }
+      if (picked.length > 0) {
+        setFolders(await window.api.listPodcastFolders(podcast.id))
+      }
+    } catch (error) {
+      showToast((error as Error).message, 'error')
+      try {
+        setFolders(await window.api.listPodcastFolders(podcast.id))
+      } catch {
+        // The toast already reported the add failure.
+      }
+    } finally {
+      setFoldersBusy(false)
+    }
+  }
+
+  const removeFolder = async (folder: PodcastFolder) => {
+    setFoldersBusy(true)
+    try {
+      await window.api.removePodcastFolder(folder.id)
+      setFolders((current) => (current ?? []).filter((row) => row.id !== folder.id))
+    } catch (error) {
+      showToast((error as Error).message, 'error')
+    } finally {
+      setFoldersBusy(false)
+    }
+  }
+
   const copyFeedUrl = async () => {
     setMenuOpen(false)
+    if (!podcast.feedUrl) return
     try {
       await navigator.clipboard.writeText(podcast.feedUrl)
       showToast('Feed URL copied to clipboard', 'success')
@@ -197,7 +273,11 @@ export function PodcastDetail({
         {podcast.description ? (
           <div className="podcast-detail-desc-wrap">
             <p
-              className={`podcast-detail-description${descExpanded ? ' is-expanded' : ''}`}
+              className={`podcast-detail-description${
+                !podcastDescriptionClamped(descriptionsFull) || descExpanded
+                  ? ' is-expanded is-full'
+                  : ''
+              }`}
               onClick={descriptionLong ? () => setDescExpanded((v) => !v) : undefined}
             >
               {podcast.description}
@@ -345,6 +425,47 @@ export function PodcastDetail({
               </div>
             ) : null}
           </div>
+        </div>
+
+        <div className="podcast-folders">
+          <div className="podcast-folders-head">
+            <span>Folders</span>
+            <button
+              type="button"
+              className="button"
+              onClick={() => void addFolder()}
+              disabled={foldersBusy}
+            >
+              Add folder
+            </button>
+          </div>
+          {folders === null ? null : folders.length === 0 ? (
+            <p className="podcast-folders-empty">No extra folders.</p>
+          ) : (
+            <ul className="podcast-folder-list">
+              {folders.map((folder) => (
+                <li key={folder.id} className="podcast-folder-row">
+                  <div className="podcast-folder-main">
+                    <span className="podcast-folder-path truncate" title={folder.path}>
+                      {folder.path}
+                    </span>
+                    <button
+                      type="button"
+                      className="button"
+                      onClick={() => void removeFolder(folder)}
+                      disabled={foldersBusy}
+                      title="Stop watching this folder. Files stay on disk."
+                    >
+                      Remove
+                    </button>
+                  </div>
+                  {scanLines[folder.path] ? (
+                    <p className="scan-progress">{scanLines[folder.path]}</p>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       </div>
     </section>

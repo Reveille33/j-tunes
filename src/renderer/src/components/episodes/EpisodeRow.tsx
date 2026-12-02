@@ -5,6 +5,7 @@ import { usePlayerStore } from '../../state/playerStore'
 import { useDownloadStore } from '../../state/downloadStore'
 import { useQueueStore } from '../../state/queueStore'
 import { formatDate, formatDuration } from '../../utils/format'
+import { episodeDescriptionDisplay } from '@shared/descriptionDisplay'
 import {
   IconCheck,
   IconCheckCircle,
@@ -32,6 +33,8 @@ export interface EpisodeRowProps {
   onPlay: (episode: Episode) => void
   onSelect?: (episodeId: number, shiftKey: boolean) => void
   onRequestDeleteDownload?: (episode: Episode) => void
+  /** When set, the row can drop this episode from the open playlist. */
+  onRemove?: () => void
 }
 
 /**
@@ -44,7 +47,8 @@ export const EpisodeRow = memo(function EpisodeRow({
   episode,
   onPlay,
   onSelect,
-  onRequestDeleteDownload
+  onRequestDeleteDownload,
+  onRemove
 }: EpisodeRowProps) {
   const isCurrentEpisode = usePlayerStore((s) => s.episodeId === episode.id)
   const isPlaying = usePlayerStore((s) => s.episodeId === episode.id && s.playing)
@@ -52,6 +56,7 @@ export const EpisodeRow = memo(function EpisodeRow({
   const hasAnySelection = useUiStore((s) => s.selectedEpisodeIds.size > 0)
 
   const descriptionsVisible = useUiStore((s) => s.descriptionsVisible)
+  const descriptionsFull = useUiStore((s) => s.descriptionsFull)
   const expanded = useUiStore((s) => s.expandedEpisodes.has(episode.id))
   const toggleEpisodeExpanded = useUiStore((s) => s.toggleEpisodeExpanded)
   const showToast = useUiStore((s) => s.showToast)
@@ -74,7 +79,8 @@ export const EpisodeRow = memo(function EpisodeRow({
   const effectiveDownloadState: DownloadState = downloadItem?.state ?? episode.downloadState
   const effectiveDownloadError = downloadItem?.error ?? episode.downloadError
   const isDownloaded = effectiveDownloadState === 'done'
-  const isExpanded = descriptionsVisible && expanded
+  const descriptionMode = episodeDescriptionDisplay(descriptionsVisible, descriptionsFull, expanded)
+  const isExpanded = descriptionMode === 'capped' || descriptionMode === 'full'
   const playable = isDownloaded || episode.isImported || Boolean(episode.mediaUrl)
 
   const showPlayProgress = episode.playPosition > 0 && !episode.played
@@ -345,9 +351,11 @@ export const EpisodeRow = memo(function EpisodeRow({
           </div>
         ) : null}
 
-        {descriptionsVisible && episode.description ? (
+        {descriptionMode !== 'hidden' && episode.description ? (
           <div
-            className={`episode-row-description${isExpanded ? ' is-expanded' : ''}`}
+            className={`episode-row-description${isExpanded ? ' is-expanded' : ''}${
+              descriptionMode === 'full' ? ' is-full' : ''
+            }`}
             onClick={(event) => {
               event.stopPropagation()
               toggleEpisodeExpanded(episode.id)
@@ -362,7 +370,9 @@ export const EpisodeRow = memo(function EpisodeRow({
             }}
             title={isExpanded ? undefined : 'Click to expand'}
           >
-            {isExpanded ? (
+            {descriptionMode === 'full' ? (
+              <div className="episode-row-description-full is-full">{episode.description}</div>
+            ) : isExpanded ? (
               <div className="episode-row-description-full">{episode.description}</div>
             ) : (
               <div className="description-brief">{episode.description}</div>
@@ -372,6 +382,17 @@ export const EpisodeRow = memo(function EpisodeRow({
       </div>
 
       <div className={`episode-row-actions${actionsAlwaysVisible ? ' is-visible' : ''}`}>
+        {onRemove ? (
+          <button
+            type="button"
+            className="icon-button"
+            onClick={onRemove}
+            title="Remove from playlist"
+            aria-label="Remove from playlist"
+          >
+            <IconX size={15} />
+          </button>
+        ) : null}
         <button
           type="button"
           className={`icon-button${episode.favorite ? ' is-starred' : ''}`}

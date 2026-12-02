@@ -40,6 +40,7 @@ export function CommandPalette({
   const setAddPodcastOpen = useUiStore((s) => s.setAddPodcastOpen)
   const setImportOpen = useUiStore((s) => s.setImportOpen)
   const setOpmlImportOpen = useUiStore((s) => s.setOpmlImportOpen)
+  const setItunesImportOpen = useUiStore((s) => s.setItunesImportOpen)
   const toggleRightDrawer = useUiStore((s) => s.toggleRightDrawer)
   const setTheme = useUiStore((s) => s.setTheme)
   const showToast = useUiStore((s) => s.showToast)
@@ -203,6 +204,15 @@ export function CommandPalette({
         }
       },
       {
+        key: 'itunes',
+        label: 'Import iTunes Library…',
+        hint: 'Action',
+        run: () => {
+          onClose()
+          setItunesImportOpen(true)
+        }
+      },
+      {
         key: 'opml-import',
         label: 'Import subscriptions (OPML)',
         hint: 'Action',
@@ -307,6 +317,7 @@ export function CommandPalette({
     setAddPodcastOpen,
     setImportOpen,
     setOpmlImportOpen,
+    setItunesImportOpen,
     setSettingsOpen,
     setStatsOpen,
     setStorageOpen,

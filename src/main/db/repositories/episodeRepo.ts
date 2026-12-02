@@ -1,4 +1,7 @@
+import type { ReleaseDate, ReleasePrecision } from '@shared/releaseDate'
+import { inferPrecision, isClearerDate, knownPrecision } from '@shared/releaseDate'
 import type { Db } from '../connection'
+import { releaseYearSql } from '../releaseYearSql'
 import type { DownloadState, EpisodeDetails, ParsedEpisode } from '@shared/types'
 
 export interface EpisodeInsert {
@@ -12,6 +15,7 @@ export interface EpisodeInsert {
   mediaLength?: number | null
   durationSecs?: number | null
   releaseDate?: number | null
+  releasePrecision?: ReleasePrecision | null
   episodeNumber?: number | null
   seasonNumber?: number | null
   artworkUrl?: string | null
@@ -102,11 +106,11 @@ export class EpisodeRepo {
       .prepare(
         `INSERT OR IGNORE INTO episodes
            (podcast_id, guid, title, description, description_html, media_url, media_type,
-            media_length, duration_secs, release_date, episode_number, season_number,
+            media_length, duration_secs, release_date, release_precision, episode_number, season_number,
             artwork_url, file_path, file_size, download_state, duration_known, is_imported,
             created_at, updated_at)
          VALUES (@podcastId, @guid, @title, @description, @descriptionHtml, @mediaUrl, @mediaType,
-                 @mediaLength, @durationSecs, @releaseDate, @episodeNumber, @seasonNumber,
+                 @mediaLength, @durationSecs, @releaseDate, @releasePrecision, @episodeNumber, @seasonNumber,
                  @artworkUrl, @filePath, @fileSize, 'done', @durationKnown, 1, @now, @now)`
       )
       .run({
@@ -120,6 +124,7 @@ export class EpisodeRepo {
         mediaLength: input.mediaLength ?? null,
         durationSecs: input.durationSecs ?? null,
         releaseDate: input.releaseDate ?? null,
+        releasePrecision: input.releasePrecision ?? null,
         episodeNumber: input.episodeNumber ?? null,
         seasonNumber: input.seasonNumber ?? null,
         artworkUrl: input.artworkUrl ?? null,
@@ -152,6 +157,33 @@ export class EpisodeRepo {
          WHERE guid = @guid AND file_path IS NULL`
       )
       .run({ guid, filePath, fileSize, now: Date.now() })
+    return info.changes > 0
+  }
+
+  /**
+   * Writes a more precise release date. Playback, download state, and the
+   * file path are left alone, so a rescan can repair a year-only placeholder.
+   */
+  upgradeReleaseDate(id: number, incoming: ReleaseDate): boolean {
+    const row = this.db
+      .prepare('SELECT release_date, release_precision FROM episodes WHERE id = ?')
+      .get(id) as { release_date: number | null; release_precision: string | null } | undefined
+    if (!row) return false
+    const current =
+      row.release_date == null
+        ? null
+        : {
+            timestamp: row.release_date,
+            precision: knownPrecision(row.release_precision) ?? inferPrecision(row.release_date)
+          }
+    if (!isClearerDate(current, incoming)) return false
+    const info = this.db
+      .prepare(
+        `UPDATE episodes
+         SET release_date = @timestamp, release_precision = @precision, updated_at = @now
+         WHERE id = @id`
+      )
+      .run({ id, timestamp: incoming.timestamp, precision: incoming.precision, now: Date.now() })
     return info.changes > 0
   }
 
@@ -261,6 +293,36 @@ export class EpisodeRepo {
     return new Set(rows.map((r) => r.file_path))
   }
 
+  /**
+   * Writes played and the resume point together.
+   * `setPlayed` would clear the position, so an import must not use it.
+   * A missing file is stored as not downloaded in the same update.
+   */
+  setPlayState(
+    id: number,
+    played: boolean,
+    positionSecs: number,
+    missingFile: boolean
+  ): void {
+    const position = Number.isFinite(positionSecs) && positionSecs > 0 ? positionSecs : 0
+    this.db
+      .prepare(
+        `UPDATE episodes SET
+           played = @played,
+           play_position = @position,
+           download_state = CASE WHEN @missing = 1 THEN 'none' ELSE download_state END,
+           updated_at = @now
+         WHERE id = @id`
+      )
+      .run({
+        id,
+        played: played ? 1 : 0,
+        position,
+        missing: missingFile ? 1 : 0,
+        now: Date.now()
+      })
+  }
+
   /** Marks many episodes played/unplayed in a single transaction. */
   setPlayedMany(ids: number[], played: boolean): void {
     if (ids.length === 0) return
@@ -294,8 +356,9 @@ export class EpisodeRepo {
 
   /**
    * The next unplayed episode to play after `currentId`, for continuous
-   * playback. Follows the default (newest-first) list order: the closest older
-   * unplayed episode, wrapping around to the newest when there is none.
+   * playback. Follows newest-first order on (release_date, id): the closest
+   * earlier row, wrapping to the newest playable episode when there is none.
+   * An episode with neither a media URL nor a downloaded file is skipped.
    */
   nextUnplayedAfter(
     releaseDate: number | null,
@@ -303,19 +366,25 @@ export class EpisodeRepo {
     podcastId: number | null
   ): number | null {
     const podcastClause = podcastId != null ? ' AND podcast_id = @podcastId' : ''
+    const playable = ` AND (
+      (media_url IS NOT NULL AND media_url != '')
+      OR (file_path IS NOT NULL AND file_path != '')
+    )`
 
     const olderParams: Record<string, unknown> = {
       currentId,
-      releaseDate: releaseDate ?? Number.MAX_SAFE_INTEGER
+      releaseDate: releaseDate ?? 0
     }
     if (podcastId != null) olderParams.podcastId = podcastId
 
     const older = this.db
       .prepare(
         `SELECT id FROM episodes
-         WHERE played = 0 AND id != @currentId
-           AND (media_url IS NOT NULL OR file_path IS NOT NULL)${podcastClause}
-           AND COALESCE(release_date, 0) < @releaseDate
+         WHERE played = 0 AND id != @currentId${podcastClause}${playable}
+           AND (
+             COALESCE(release_date, 0) < @releaseDate
+             OR (COALESCE(release_date, 0) = @releaseDate AND id < @currentId)
+           )
          ORDER BY COALESCE(release_date, 0) DESC, id DESC
          LIMIT 1`
       )
@@ -328,8 +397,7 @@ export class EpisodeRepo {
     const wrapped = this.db
       .prepare(
         `SELECT id FROM episodes
-         WHERE played = 0 AND id != @currentId
-           AND (media_url IS NOT NULL OR file_path IS NOT NULL)${podcastClause}
+         WHERE played = 0 AND id != @currentId${podcastClause}${playable}
          ORDER BY COALESCE(release_date, 0) DESC, id DESC
          LIMIT 1`
       )
@@ -399,17 +467,22 @@ export class EpisodeRepo {
       .run(filePath, fileSize, Date.now(), id)
   }
 
-  /** Distinct years that have episodes, newest first - drives the year filter. */
-  listYears(): number[] {
+  /**
+   * Distinct years that have episodes, newest first.
+   * Pass a podcast id to list only that show. Null lists the whole library.
+   * The year is the one the episode row displays, including a year-only date.
+   */
+  listYears(podcastId?: number | null): number[] {
     const rows = this.db
       .prepare(
-        `SELECT DISTINCT CAST(strftime('%Y', release_date / 1000, 'unixepoch', 'localtime') AS INTEGER) AS y
-         FROM episodes
-         WHERE release_date IS NOT NULL
+        `SELECT DISTINCT ${releaseYearSql('e')} AS y
+         FROM episodes e
+         WHERE e.release_date IS NOT NULL
+           AND (? IS NULL OR e.podcast_id = ?)
          ORDER BY y DESC`
       )
-      .all() as { y: number }[]
-    return rows.map((r) => r.y).filter((y) => Number.isFinite(y))
+      .all(podcastId ?? null, podcastId ?? null) as { y: number | null }[]
+    return rows.map((r) => r.y).filter((y): y is number => y != null && Number.isFinite(y))
   }
 
   /** Every episode of a podcast, newest first. */
@@ -434,6 +507,40 @@ export class EpisodeRepo {
       )
       .all(podcastId) as { id: number }[]
     return rows.map((r) => r.id)
+  }
+
+  /** Episodes of one podcast, for iTunes import matching inside that show. */
+  listForShowMatch(
+    podcastId: number
+  ): { id: number; guid: string; title: string; filePath: string | null }[] {
+    const rows = this.db
+      .prepare(
+        'SELECT id, guid, title, file_path FROM episodes WHERE podcast_id = ? ORDER BY id ASC'
+      )
+      .all(podcastId) as {
+      id: number
+      guid: string
+      title: string
+      file_path: string | null
+    }[]
+    return rows.map((row) => ({
+      id: row.id,
+      guid: row.guid,
+      title: row.title,
+      filePath: row.file_path
+    }))
+  }
+
+  /** Episodes of one podcast, for matching files in that show's folders. */
+  listForFolderMatch(
+    podcastId: number
+  ): { id: number; title: string; filePath: string | null }[] {
+    const rows = this.db
+      .prepare(
+        'SELECT id, title, file_path FROM episodes WHERE podcast_id = ? ORDER BY id ASC'
+      )
+      .all(podcastId) as { id: number; title: string; file_path: string | null }[]
+    return rows.map((row) => ({ id: row.id, title: row.title, filePath: row.file_path }))
   }
 
   /**
@@ -470,6 +577,7 @@ export interface EpisodeRow {
   media_length: number | null
   duration_secs: number | null
   release_date: number | null
+  release_precision: string | null
   episode_number: number | null
   season_number: number | null
   artwork_url: string | null

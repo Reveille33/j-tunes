@@ -16,17 +16,25 @@ import type {
   FileAction,
   ImportProgress,
   ImportSummary,
+  ItunesImportSummary,
+  ItunesLibraryPreview,
   LibraryStats,
   MediaSource,
   MenuAction,
   OperationResult,
   OpmlImportProgress,
   OpmlImportSummary,
+  ScanProgress,
+  PlaylistAddResult,
+  PlaylistDetail,
+  PlaylistSummary,
   Podcast,
+  PodcastFolder,
   StorageSummary,
   Theme,
   UpdateProgress
 } from './types'
+import type { PlaylistAddInput } from './validation'
 
 export const IPC = {
   // Podcasts
@@ -36,6 +44,10 @@ export const IPC = {
   PODCAST_SET_AUTO_DOWNLOAD: 'podcast:setAutoDownload',
   PODCAST_SEARCH_FEED: 'podcast:searchFeed',
   PODCAST_PREVIEW_FEED: 'podcast:previewFeed',
+  PODCAST_FOLDERS_LIST: 'podcast:folders:list',
+  PODCAST_FOLDERS_ADD: 'podcast:folders:add',
+  PODCAST_FOLDERS_REMOVE: 'podcast:folders:remove',
+  PODCAST_ADD_LOCAL: 'podcast:addLocal',
 
   // Episodes
   EPISODES_QUERY: 'episodes:query',
@@ -57,6 +69,15 @@ export const IPC = {
   QUEUE_CLEAR: 'queue:clear',
   QUEUE_REORDER: 'queue:reorder',
   QUEUE_NEXT: 'queue:next',
+
+  // Playlists
+  PLAYLISTS_LIST: 'playlists:list',
+  PLAYLISTS_GET: 'playlists:get',
+  PLAYLISTS_REMOVE: 'playlists:remove',
+  PLAYLISTS_ADD: 'playlists:add',
+  EPISODES_CONTEXT_MENU: 'episodes:contextMenu',
+  PLAYLISTS_ADD_EXISTING: 'playlists:addExisting',
+  PLAYLISTS_PROMPT_NEW: 'playlists:promptNew',
 
   // Updates
   UPDATES_CHECK: 'updates:check',
@@ -99,6 +120,9 @@ export const IPC = {
   LIBRARY_IMPORT_OPML: 'library:importOpml',
   LIBRARY_CANCEL_OPML: 'library:cancelOpmlImport',
   LIBRARY_OPML_PROGRESS: 'library:opmlProgress',
+  LIBRARY_ITUNES_PREVIEW: 'library:itunesPreview',
+  LIBRARY_ITUNES_IMPORT: 'library:itunesImport',
+  SCAN_PROGRESS: 'library:scanProgress',
 
   // Player
   PLAYER_SAVE_POSITION: 'player:savePosition',
@@ -132,6 +156,11 @@ export interface JTunesApi {
   unsubscribe(podcastId: number, fileAction: FileAction): Promise<OperationResult>
   setAutoDownload(podcastId: number, autoDownload: boolean): Promise<void>
   searchFeed(query: string, limit?: number): Promise<FeedSearchResult[]>
+  listPodcastFolders(podcastId: number): Promise<PodcastFolder[]>
+  addPodcastFolder(podcastId: number, path: string): Promise<PodcastFolder>
+  removePodcastFolder(folderId: number): Promise<void>
+  /** Creates a show with no feed, links one folder, and scans it. */
+  addLocalPodcast(title: string, path: string): Promise<Podcast>
 
   // Episodes
   queryEpisodes(query: EpisodeQuery): Promise<EpisodePage>
@@ -140,7 +169,8 @@ export interface JTunesApi {
   setPlayedMany(request: BulkPlayedRequest): Promise<void>
   setFavorite(episodeId: number, favorite: boolean): Promise<void>
   getChapters(episodeId: number): Promise<Chapter[]>
-  listYears(): Promise<number[]>
+  /** Years with episodes. A podcast id limits the list to that show. */
+  listYears(podcastId?: number | null): Promise<number[]>
   /** Episodes that were started but not finished, newest activity first. */
   listInProgress(): Promise<Episode[]>
   getMediaSource(episodeId: number): Promise<MediaSource>
@@ -155,6 +185,24 @@ export interface JTunesApi {
   reorderQueue(episodeIds: number[]): Promise<void>
   /** Next episode to play after the given one (queue first, then library). */
   autoAdvance(episodeId: number): Promise<Episode | null>
+
+  // Playlists
+  /** Saved playlists, oldest first. */
+  listPlaylists(): Promise<PlaylistSummary[]>
+  /** One playlist and its episodes, in saved order. */
+  getPlaylist(playlistId: number): Promise<PlaylistDetail>
+  /** Removes one episode from a playlist. */
+  removeFromPlaylist(playlistId: number, episodeId: number): Promise<void>
+  /** Adds episodes to a playlist. Episodes already in it are skipped. */
+  addToPlaylist(input: PlaylistAddInput): Promise<PlaylistAddResult>
+  /** Opens the native "Add to playlist" menu for these episodes. */
+  showEpisodeMenu(episodeIds: number[]): Promise<void>
+  /** The context menu chose an existing playlist. */
+  onPlaylistAddExisting(
+    cb: (request: { playlistId: number; episodeIds: number[] }) => void
+  ): () => void
+  /** The context menu chose "New playlist…". */
+  onNewPlaylist(cb: (request: { episodeIds: number[] }) => void): () => void
 
   // Updates
   checkForUpdates(podcastId?: number): Promise<void>
@@ -195,6 +243,13 @@ export interface JTunesApi {
   /** Imports subscriptions from a user-chosen OPML file; null when cancelled. */
   importOpml(): Promise<OpmlImportSummary | null>
   cancelOpmlImport(): Promise<void>
+  /**
+   * Opens a native picker for one iTunes Library.xml, then previews the import.
+   * Null when the picker is cancelled. Writes nothing.
+   */
+  previewItunesLibrary(): Promise<ItunesLibraryPreview | null>
+  /** Imports a library that was just previewed. */
+  importItunesLibrary(filePath: string): Promise<ItunesImportSummary>
 
   // Player
   savePlaybackPosition(episodeId: number, position: number, duration: number): Promise<void>
@@ -222,6 +277,8 @@ export interface JTunesApi {
   onImportProgress(cb: (p: ImportProgress) => void): () => void
   onImportDone(cb: (p: ImportSummary) => void): () => void
   onOpmlProgress(cb: (p: OpmlImportProgress) => void): () => void
+  /** Folder scans and iTunes imports. The return value unsubscribes. */
+  onScanProgress(cb: (p: ScanProgress) => void): () => void
 }
 
 declare global {

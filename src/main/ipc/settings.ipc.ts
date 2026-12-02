@@ -27,7 +27,7 @@ export function registerSettingsHandlers(ctx: AppContext): void {
   ipcMain.handle(IPC.SETTINGS_SET, (_event, raw: unknown) => {
     const { key, value } = settingsSetSchema.parse(raw)
 
-    // Preserve previous & new download directories so already-downloaded
+    // Preserve previous and new download directories so already-downloaded
     // episodes stay playable after changing downloadDir.
     if (key === 'downloadDir') {
       const previousDir = ctx.getDownloadDir()
@@ -37,7 +37,7 @@ export function registerSettingsHandlers(ctx: AppContext): void {
       }
     }
 
-    ctx.settings.set(key as keyof AppSettings, value as AppSettings[keyof AppSettings])
+    ctx.settings.set(key, value)
 
     if (key === 'theme') {
       const theme = themeSchema.parse(value)

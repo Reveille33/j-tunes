@@ -17,14 +17,21 @@ import { StatsDialog } from './components/stats/StatsDialog'
 import { StorageDialog } from './components/storage/StorageDialog'
 import { ContinueListening } from './components/episodes/ContinueListening'
 import { OpmlImportDialog } from './components/podcasts/OpmlImportDialog'
+import { ItunesImportDialog } from './components/podcasts/ItunesImportDialog'
 import { CommandPalette } from './components/CommandPalette'
 import { ShortcutsDialog } from './components/ShortcutsDialog'
+import { NewPlaylistDialog } from './components/playlists/NewPlaylistDialog'
+import { PlaylistView } from './components/playlists/PlaylistView'
+import { commitPlaylistAdd } from './playlistActions'
 import { useUiStore } from './state/uiStore'
+import { canPersistSetting } from '@shared/settingsPersist'
+import { yearForShow } from '@shared/yearFilter'
 import { usePodcastStore } from './state/podcastStore'
 import { useEpisodeStore } from './state/episodeStore'
 import { usePlayerStore } from './state/playerStore'
 import { useQueueStore } from './state/queueStore'
 import { useDownloadStore } from './state/downloadStore'
+import { usePlaylistStore } from './state/playlistStore'
 import { useEpisodes } from './hooks/useEpisodes'
 import { usePlayer } from './hooks/usePlayer'
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
@@ -40,7 +47,6 @@ export function App(): React.JSX.Element {
 
   const theme = useUiStore((s) => s.theme)
   const descriptionsVisible = useUiStore((s) => s.descriptionsVisible)
-  const settingsLoaded = useUiStore((s) => s.settingsLoaded)
   const isAddPodcastOpen = useUiStore((s) => s.isAddPodcastOpen)
   const setAddPodcastOpen = useUiStore((s) => s.setAddPodcastOpen)
   const isImportOpen = useUiStore((s) => s.isImportOpen)
@@ -53,6 +59,8 @@ export function App(): React.JSX.Element {
   const setStorageOpen = useUiStore((s) => s.setStorageOpen)
   const isOpmlImportOpen = useUiStore((s) => s.isOpmlImportOpen)
   const setOpmlImportOpen = useUiStore((s) => s.setOpmlImportOpen)
+  const isItunesImportOpen = useUiStore((s) => s.isItunesImportOpen)
+  const setItunesImportOpen = useUiStore((s) => s.setItunesImportOpen)
   const isPaletteOpen = useUiStore((s) => s.isPaletteOpen)
   const setPaletteOpen = useUiStore((s) => s.setPaletteOpen)
   const isShortcutsOpen = useUiStore((s) => s.isShortcutsOpen)
@@ -61,18 +69,21 @@ export function App(): React.JSX.Element {
   const clearSelection = useUiStore((s) => s.clearSelection)
   const setSelection = useUiStore((s) => s.setSelection)
   const selectedPodcastId = useUiStore((s) => s.selectedPodcastId)
+  const selectedPlaylistId = useUiStore((s) => s.selectedPlaylistId)
   const toast = useUiStore((s) => s.toast)
   const hideToast = useUiStore((s) => s.hideToast)
   const showToast = useUiStore((s) => s.showToast)
-
+  const descriptionsFull = useUiStore((s) => s.descriptionsFull)
   const podcasts = usePodcastStore((s) => s.podcasts)
   const setPodcasts = usePodcastStore((s) => s.setPodcasts)
   const setYears = usePodcastStore((s) => s.setYears)
 
   const loadQueue = useQueueStore((s) => s.load)
+  const loadPlaylists = usePlaylistStore((s) => s.load)
   const addManyToQueue = useQueueStore((s) => s.addMany)
 
   const [unsubscribeId, setUnsubscribeId] = useState<number | null>(null)
+  const [newPlaylistIds, setNewPlaylistIds] = useState<number[] | null>(null)
   const [checking, setChecking] = useState(false)
   const checkingRef = useRef(false)
   checkingRef.current = checking
@@ -86,6 +97,7 @@ export function App(): React.JSX.Element {
   const dragDepthRef = useRef(0)
 
   const { refresh, loadMore } = useEpisodes()
+  const settingsHydrated = useRef(false)
 
   // A ref lets stable callbacks drive the player without a circular dependency.
   const playerRef = useRef<ReturnType<typeof usePlayer> | null>(null)
@@ -110,19 +122,49 @@ export function App(): React.JSX.Element {
   const player = usePlayer(audio, { onEnded: handleEnded })
   playerRef.current = player
 
-  /** Reloads podcasts and years from the database. */
+  const applyYears = useCallback(
+    (podcastId: number | null, years: number[]) => {
+      if (useUiStore.getState().selectedPodcastId !== podcastId) return
+      setYears(years)
+      const selected = useUiStore.getState().year
+      const next = yearForShow(selected, years)
+      if (next !== selected) useUiStore.getState().setYear(next)
+    },
+    [setYears]
+  )
+
+  /** Reloads podcasts and the years for the view that is open. */
   const loadLibrary = useCallback(async () => {
+    const podcastId = useUiStore.getState().selectedPodcastId
     try {
       const [loadedPodcasts, years] = await Promise.all([
         window.api.listPodcasts(true),
-        window.api.listYears()
+        window.api.listYears(podcastId)
       ])
       setPodcasts(loadedPodcasts)
-      setYears(years)
+      applyYears(podcastId, years)
     } catch (error) {
       showToast((error as Error).message, 'error')
     }
-  }, [setPodcasts, setYears, showToast])
+  }, [applyYears, setPodcasts, showToast])
+
+  // A single show only offers years that show actually has. All episodes
+  // keeps the library-wide list. A year the show does not have falls back
+  // to All years.
+  useEffect(() => {
+    let cancelled = false
+    void window.api
+      .listYears(selectedPodcastId)
+      .then((years) => {
+        if (!cancelled) applyYears(selectedPodcastId, years)
+      })
+      .catch((error: Error) => {
+        if (!cancelled) showToast(error.message, 'error')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [applyYears, selectedPodcastId, showToast])
 
   // Load settings, active downloads, and library on startup (never writing defaults back).
   useEffect(() => {
@@ -133,9 +175,11 @@ export function App(): React.JSX.Element {
           MIN_SIDEBAR_WIDTH,
           Math.min(MAX_SIDEBAR_WIDTH, Math.round(settings.sidebarWidth || 260))
         )
+        settingsHydrated.current = true
         useUiStore.setState({
           theme: settings.theme,
           descriptionsVisible: settings.globalDescriptionsVisible,
+          descriptionsFull: settings.showFullDescriptions,
           sidebarWidth: clampedSidebar,
           settingsLoaded: true
         })
@@ -176,19 +220,15 @@ export function App(): React.JSX.Element {
     return () => media.removeEventListener('change', applyTheme)
   }, [theme])
 
-  // Persist description visibility ONLY after settings have hydrated and the user toggles it.
-  const hydratedDescriptionsRef = useRef<boolean | null>(null)
+  // Persist description preferences only after the saved values have loaded.
   useEffect(() => {
-    if (!settingsLoaded) return
-    if (hydratedDescriptionsRef.current === null) {
-      hydratedDescriptionsRef.current = descriptionsVisible
-      return
-    }
-    if (hydratedDescriptionsRef.current !== descriptionsVisible) {
-      hydratedDescriptionsRef.current = descriptionsVisible
-      void window.api.setSetting('globalDescriptionsVisible', descriptionsVisible)
-    }
-  }, [descriptionsVisible, settingsLoaded])
+    if (!canPersistSetting(settingsHydrated.current)) return
+    void window.api.setSetting('globalDescriptionsVisible', descriptionsVisible)
+  }, [descriptionsVisible])
+  useEffect(() => {
+    if (!canPersistSetting(settingsHydrated.current)) return
+    void window.api.setSetting('showFullDescriptions', descriptionsFull)
+  }, [descriptionsFull])
 
   // Auto-dismiss toast notifications.
   useEffect(() => {
@@ -233,15 +273,31 @@ export function App(): React.JSX.Element {
     })
   }, [])
 
-  // Load persisted Up Next queue on startup.
+  // Load the persisted Up Next queue and playlists on startup.
   useEffect(() => {
     void loadQueue()
-  }, [loadQueue])
+    void loadPlaylists()
+  }, [loadPlaylists, loadQueue])
 
   // Backwards-compatible settings open event.
   useEffect(() => {
     return window.api.onSettingsOpen(() => setSettingsOpen(true))
   }, [setSettingsOpen])
+
+  // The episode context menu reports the playlist the user picked.
+  useEffect(() => {
+    return window.api.onPlaylistAddExisting((request) => {
+      void commitPlaylistAdd({
+        target: 'existing',
+        playlistId: request.playlistId,
+        episodeIds: request.episodeIds
+      })
+    })
+  }, [])
+
+  useEffect(() => {
+    return window.api.onNewPlaylist((request) => setNewPlaylistIds(request.episodeIds))
+  }, [])
 
   // Command palette (Ctrl/Cmd+K) and keyboard shortcuts help (`?`).
   useEffect(() => {
@@ -605,7 +661,12 @@ export function App(): React.JSX.Element {
   }, [clearSelection, pendingBulkDeleteIds, refresh, showToast])
 
   const handleSelectAll = useCallback(() => {
-    setSelection(useEpisodeStore.getState().episodes.map((e) => e.id))
+    const playlistId = useUiStore.getState().selectedPlaylistId
+    const ids =
+      playlistId !== null
+        ? usePlaylistStore.getState().episodes.map((episode) => episode.id)
+        : useEpisodeStore.getState().episodes.map((episode) => episode.id)
+    setSelection(ids)
   }, [setSelection])
 
   // Window-level drag-and-drop for importing legacy audio folders or OPML files.
@@ -690,42 +751,66 @@ export function App(): React.JSX.Element {
         <Sidebar onAddPodcast={() => setAddPodcastOpen(true)} />
 
         <main className="app-main">
-          {selectedPodcast ? (
-            <PodcastDetail
-              podcast={selectedPodcast}
-              checking={checking}
-              onCheckUpdates={(podcastId) => void handleCheckUpdates(podcastId)}
-              onUnsubscribe={handleUnsubscribe}
-              onChanged={() => {
-                void loadLibrary()
-                void refresh()
-              }}
+          {selectedPlaylistId !== null ? (
+            <PlaylistView
+              playlistId={selectedPlaylistId}
+              onPlay={handlePlay}
+              toolbar={
+                selectedEpisodeIds.size > 0 ? (
+                  <BulkActionsBar
+                    count={selectedEpisodeIds.size}
+                    busy={bulkBusy}
+                    onMarkPlayed={() => void handleBulkPlayed(true)}
+                    onMarkUnplayed={() => void handleBulkPlayed(false)}
+                    onAddToQueue={() => void handleBulkQueue()}
+                    onDownloadSelected={() => void handleBulkDownload()}
+                    onDeleteDownloads={handleBulkDeleteDownloads}
+                    onSelectAll={handleSelectAll}
+                    onClear={clearSelection}
+                  />
+                ) : null
+              }
             />
-          ) : null}
+          ) : (
+            <>
+              {selectedPodcast ? (
+                <PodcastDetail
+                  podcast={selectedPodcast}
+                  checking={checking}
+                  onCheckUpdates={(podcastId) => void handleCheckUpdates(podcastId)}
+                  onUnsubscribe={handleUnsubscribe}
+                  onChanged={() => {
+                    void loadLibrary()
+                    void refresh()
+                  }}
+                />
+              ) : null}
 
-          {selectedPodcastId === null ? <ContinueListening onPlay={handlePlay} /> : null}
+              {selectedPodcastId === null ? <ContinueListening onPlay={handlePlay} /> : null}
 
-          <FilterPanel />
+              <FilterPanel />
 
-          {selectedEpisodeIds.size > 0 ? (
-            <BulkActionsBar
-              count={selectedEpisodeIds.size}
-              busy={bulkBusy}
-              onMarkPlayed={() => void handleBulkPlayed(true)}
-              onMarkUnplayed={() => void handleBulkPlayed(false)}
-              onAddToQueue={() => void handleBulkQueue()}
-              onDownloadSelected={() => void handleBulkDownload()}
-              onDeleteDownloads={handleBulkDeleteDownloads}
-              onSelectAll={handleSelectAll}
-              onClear={clearSelection}
-            />
-          ) : null}
+              {selectedEpisodeIds.size > 0 ? (
+                <BulkActionsBar
+                  count={selectedEpisodeIds.size}
+                  busy={bulkBusy}
+                  onMarkPlayed={() => void handleBulkPlayed(true)}
+                  onMarkUnplayed={() => void handleBulkPlayed(false)}
+                  onAddToQueue={() => void handleBulkQueue()}
+                  onDownloadSelected={() => void handleBulkDownload()}
+                  onDeleteDownloads={handleBulkDeleteDownloads}
+                  onSelectAll={handleSelectAll}
+                  onClear={clearSelection}
+                />
+              ) : null}
 
-          <EpisodeList
-            onPlay={handlePlay}
-            onLoadMore={loadMore}
-            onRequestDeleteDownload={handleRequestDeleteDownload}
-          />
+              <EpisodeList
+                onPlay={handlePlay}
+                onLoadMore={loadMore}
+                onRequestDeleteDownload={handleRequestDeleteDownload}
+              />
+            </>
+          )}
         </main>
 
         <RightDrawer
@@ -804,6 +889,15 @@ export function App(): React.JSX.Element {
           }}
         />
       ) : null}
+      {isItunesImportOpen ? (
+        <ItunesImportDialog
+          onClose={() => setItunesImportOpen(false)}
+          onImported={() => {
+            void loadLibrary()
+            void refresh()
+          }}
+        />
+      ) : null}
       {isPaletteOpen ? (
         <CommandPalette
           onPlay={handlePlay}
@@ -861,6 +955,9 @@ export function App(): React.JSX.Element {
           onConfirm={() => void confirmBulkDeleteDownloads()}
           onCancel={() => setPendingBulkDeleteIds(null)}
         />
+      ) : null}
+      {newPlaylistIds !== null ? (
+        <NewPlaylistDialog episodeIds={newPlaylistIds} onClose={() => setNewPlaylistIds(null)} />
       ) : null}
 
       {toast ? (

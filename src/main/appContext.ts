@@ -6,13 +6,18 @@ import { SettingsRepo, DEFAULT_SETTINGS } from './db/repositories/settingsRepo'
 import { ImportJobRepo } from './db/repositories/importJobRepo'
 import { ChapterRepo } from './db/repositories/chapterRepo'
 import { QueueRepo } from './db/repositories/queueRepo'
+import { PlaylistRepo } from './db/repositories/playlistRepo'
+import { PodcastFolderRepo } from './db/repositories/podcastFolderRepo'
 import { StatsRepo } from './db/repositories/statsRepo'
 import { UpdateService } from './services/updateService'
 import { DownloadManager } from './services/downloadManager'
 import { Importer } from './services/importer'
 import { PlaybackService } from './services/playbackService'
+import { autoDownloadEnabled } from './services/initialDownload'
+import { scanPodcastFolders } from './services/folderScan'
 import { OpmlImportService } from './services/opmlImportService'
 import { defaultDownloadDir } from './util/paths'
+import { IPC } from '@shared/ipc'
 import type { AppSettings, DownloadQueueItem, UpdateProgress } from '@shared/types'
 
 /**
@@ -28,6 +33,8 @@ export class AppContext {
   readonly importJobs: ImportJobRepo
   readonly chapters: ChapterRepo
   readonly queue: QueueRepo
+  readonly playlists: PlaylistRepo
+  readonly folders: PodcastFolderRepo
   readonly stats: StatsRepo
   readonly playback: PlaybackService
   readonly opmlImporter: OpmlImportService
@@ -47,6 +54,8 @@ export class AppContext {
     this.importJobs = new ImportJobRepo(this.db)
     this.chapters = new ChapterRepo(this.db)
     this.queue = new QueueRepo(this.db)
+    this.playlists = new PlaylistRepo(this.db)
+    this.folders = new PodcastFolderRepo(this.db)
     this.stats = new StatsRepo(this.db)
     this.playback = new PlaybackService({
       queue: this.queue,
@@ -57,18 +66,38 @@ export class AppContext {
     this.opmlImporter = new OpmlImportService({
       podcasts: this.podcasts,
       episodes: this.episodes,
-      onProgress: (progress) => this.emit('library:opmlProgress', progress)
+      onProgress: (progress) => this.emit('library:opmlProgress', progress),
+      initialDownload: {
+        autoDownloadDefault: () => this.getSettings().autoDownloadDefault,
+        enqueue: (episodeId) => this.downloads.enqueue(episodeId)
+      }
     })
 
     this.updates = new UpdateService({
       podcasts: this.podcasts,
       episodes: this.episodes,
       onProgress: (progress: UpdateProgress) => this.emit('updates:progress', progress),
+      scanFolders: (podcastId) =>
+        scanPodcastFolders(
+          {
+            episodes: this.episodes,
+            folders: this.folders,
+            podcasts: this.podcasts,
+            onProgress: (progress) => this.emit(IPC.SCAN_PROGRESS, progress)
+          },
+          podcastId
+        ),
       onNewEpisodes: (podcast, episodeIds) => {
-        // Per-podcast autoDownload is authoritative; autoDownloadDefault sets
-        // the initial flag when subscribing to new podcasts.
-        if (!podcast.autoDownload) return
-        this.downloads.enqueueMany(episodeIds)
+        // Every episode that is new since the last check, when both flags are on.
+        const settings = this.getSettings()
+        if (!autoDownloadEnabled(settings.autoDownloadDefault, podcast.autoDownload)) return
+        for (const id of episodeIds) {
+          try {
+            this.downloads.enqueue(id)
+          } catch {
+            // An episode without a media URL cannot be downloaded.
+          }
+        }
       }
     })
 
