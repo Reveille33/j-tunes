@@ -1,4 +1,5 @@
 import { knownPrecision } from '@shared/releaseDate'
+import { parseSearchInput, type SearchPiece } from '@shared/searchText'
 import type { Db } from '../connection'
 import { releaseYearSql } from '../releaseYearSql'
 import type {
@@ -78,8 +79,9 @@ function toEpisode(row: SearchRow): Episode {
 
 /**
  * Escapes a user-supplied string for use inside an FTS5 MATCH expression.
- * Unquoted input is interpreted as FTS5 syntax, so special characters are
- * quoted and internal double quotes doubled.
+ * Words become prefix tokens. Text in quotes becomes one phrase, so
+ * "josh allen" matches those words only when they are adjacent.
+ * A missing closing quote is treated as plain words.
  */
 export function toFtsQuery(input: string, scope?: SearchScope | null): string {
   const prefix =
@@ -90,12 +92,44 @@ export function toFtsQuery(input: string, scope?: SearchScope | null): string {
         : scope === 'file'
           ? 'file_path : '
           : ''
-  const terms = input
-    .trim()
-    .split(/\s+/)
+  return parseSearchInput(input)
+    .map((piece) => {
+      const escaped = piece.text.replace(/"/g, '""')
+      const quoted = piece.phrase ? `"${escaped}"` : `"${escaped}"*`
+      return `${prefix}${quoted}`
+    })
+    .join(' AND ')
+}
+
+/**
+ * Title hits sort ahead of a loose match split across title and notes.
+ * The phrase (quotes removed) is best, then every word present in the title.
+ * Returns null for a single word, where bm25 is enough.
+ */
+export function titleRankOrder(pieces: SearchPiece[]): { sql: string; params: Record<string, string> } | null {
+  const words = pieces
+    .flatMap((piece) => (piece.phrase ? piece.text.split(' ') : [piece.text]))
+    .map((word) => word.trim())
     .filter(Boolean)
-    .map((term) => `${prefix}"${term.replace(/"/g, '""')}"*`)
-  return terms.join(' AND ')
+  const phrase = pieces
+    .map((piece) => piece.text)
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase()
+  if (!phrase || words.length < 2) return null
+
+  const params: Record<string, string> = { rankPhrase: phrase }
+  const inTitle = words.map((word, index) => {
+    params[`rankWord${index}`] = word.toLowerCase()
+    return `instr(lower(e.title), @rankWord${index}) > 0`
+  })
+  const sql = `CASE
+    WHEN instr(lower(e.title), @rankPhrase) > 0 THEN 0
+    WHEN ${inTitle.join(' AND ')} THEN 1
+    ELSE 2
+  END`
+  return { sql, params }
 }
 
 /**
@@ -187,6 +221,14 @@ export class SearchRepo {
     const offset = Math.max(query.offset ?? 0, 0)
     const match = this.filterClause(filters, true)
     const params = { ...match.params, limit, offset }
+    const rank =
+      sortBy === 'relevance' && match.useFts
+        ? titleRankOrder(parseSearchInput(filters.text ?? ''))
+        : null
+    if (rank) Object.assign(params, rank.params)
+    const order = rank
+      ? `${rank.sql} ASC, ${orderBy(sortBy, direction, match.useFts)}`
+      : orderBy(sortBy, direction, match.useFts)
 
     const fromSql = match.useFts
       ? `FROM episode_search s
@@ -203,7 +245,7 @@ export class SearchRepo {
       .prepare(
         `SELECT ${SLIM_EPISODE_COLUMNS}${rankSelect}
          ${fromSql}
-         ORDER BY ${orderBy(sortBy, direction, match.useFts)}
+         ORDER BY ${order}
          LIMIT @limit OFFSET @offset`
       )
       .all(params) as SearchRow[]

@@ -6,6 +6,7 @@ import { useDownloadStore } from '../../state/downloadStore'
 import { useQueueStore } from '../../state/queueStore'
 import { formatDate, formatDuration } from '../../utils/format'
 import { episodeDescriptionDisplay } from '@shared/descriptionDisplay'
+import { searchSnippet } from '@shared/searchText'
 import {
   IconCheck,
   IconCheckCircle,
@@ -56,6 +57,7 @@ export const EpisodeRow = memo(function EpisodeRow({
   const hasAnySelection = useUiStore((s) => s.selectedEpisodeIds.size > 0)
 
   const descriptionsVisible = useUiStore((s) => s.descriptionsVisible)
+  const searchTerm = useUiStore((s) => s.searchTerm)
   const descriptionsFull = useUiStore((s) => s.descriptionsFull)
   const expanded = useUiStore((s) => s.expandedEpisodes.has(episode.id))
   const toggleEpisodeExpanded = useUiStore((s) => s.toggleEpisodeExpanded)
@@ -80,6 +82,7 @@ export const EpisodeRow = memo(function EpisodeRow({
   const effectiveDownloadError = downloadItem?.error ?? episode.downloadError
   const isDownloaded = effectiveDownloadState === 'done'
   const descriptionMode = episodeDescriptionDisplay(descriptionsVisible, descriptionsFull, expanded)
+  const snippet = searchTerm.trim() ? searchSnippet(episode, searchTerm) : null
   const isExpanded = descriptionMode === 'capped' || descriptionMode === 'full'
   const playable = isDownloaded || episode.isImported || Boolean(episode.mediaUrl)
 
@@ -326,6 +329,19 @@ export const EpisodeRow = memo(function EpisodeRow({
             </>
           ) : null}
         </div>
+
+        {snippet ? (
+          <p className="episode-search-snippet">
+            <span className="episode-search-snippet-label">
+              {snippet.source === 'notes' ? 'Notes' : 'File'}
+            </span>
+            {snippet.truncatedStart ? '…' : ''}
+            {snippet.before}
+            <mark>{snippet.match}</mark>
+            {snippet.after}
+            {snippet.truncatedEnd ? '…' : ''}
+          </p>
+        ) : null}
 
         {showPlayProgress && playPercent !== null ? (
           <div className="episode-row-progress-bar" aria-hidden="true">
