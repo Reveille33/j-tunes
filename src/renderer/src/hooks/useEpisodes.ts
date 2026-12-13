@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react'
 import { useEpisodeStore } from '../state/episodeStore'
+import { usePodcastStore } from '../state/podcastStore'
 import { useUiStore } from '../state/uiStore'
 import { isCurrentEpisodePage } from '@shared/episodePaging'
 import { MAX_LOADED_EPISODES, PAGE_SIZE, SEARCH_DEBOUNCE_MS } from '@shared/constants'
@@ -74,10 +75,24 @@ export function useEpisodes(): {
     store.setLoadingMore(false)
 
     try {
-      const page = await window.api.queryEpisodes(buildQuery(0))
+      const query = buildQuery(0)
+      const filters = query.filters ?? {}
+      const [page, yearCounts] = await Promise.all([
+        window.api.queryEpisodes(query),
+        window.api.listYearCounts({
+          podcastId: filters.podcastId,
+          played: filters.played,
+          downloadState: filters.downloadState,
+          descriptionTerm: filters.descriptionTerm,
+          text: filters.text,
+          searchScope: filters.searchScope,
+          favorite: filters.favorite
+        })
+      ])
       // Ignore a response that a newer request has superseded.
       if (id !== requestId.current) return
       useEpisodeStore.getState().setEpisodes(page.rows, page.total, page.hasMore)
+      usePodcastStore.getState().setYearCounts(yearCounts.counts, yearCounts.total)
     } catch (error) {
       if (id !== requestId.current) return
       useEpisodeStore.getState().setError((error as Error).message)

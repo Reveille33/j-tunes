@@ -1,5 +1,5 @@
 import type { ReleaseDate, ReleasePrecision } from '@shared/releaseDate'
-import { inferPrecision, isClearerDate, knownPrecision } from '@shared/releaseDate'
+import { inferPrecision, isClearerDate, knownPrecision, precisionRank } from '@shared/releaseDate'
 import type { Db } from '../connection'
 import { releaseYearSql } from '../releaseYearSql'
 import type { DownloadState, EpisodeDetails, ParsedEpisode } from '@shared/types'
@@ -22,7 +22,19 @@ export interface EpisodeInsert {
   chaptersUrl?: string | null
   filePath?: string | null
   fileSize?: number | null
+  /** mtime in milliseconds. Null when the file has not been scanned yet. */
+  fileMtime?: number | null
   isImported?: boolean
+}
+
+/** A stored local file, used to skip folder files that have not changed. */
+export interface StoredFile {
+  id: number
+  podcastId: number
+  guid: string
+  filePath: string
+  fileSize: number | null
+  fileMtime: number | null
 }
 
 export class EpisodeRepo {
@@ -107,11 +119,11 @@ export class EpisodeRepo {
         `INSERT OR IGNORE INTO episodes
            (podcast_id, guid, title, description, description_html, media_url, media_type,
             media_length, duration_secs, release_date, release_precision, episode_number, season_number,
-            artwork_url, file_path, file_size, download_state, duration_known, is_imported,
+            artwork_url, file_path, file_size, file_mtime, download_state, duration_known, is_imported,
             created_at, updated_at)
          VALUES (@podcastId, @guid, @title, @description, @descriptionHtml, @mediaUrl, @mediaType,
                  @mediaLength, @durationSecs, @releaseDate, @releasePrecision, @episodeNumber, @seasonNumber,
-                 @artworkUrl, @filePath, @fileSize, 'done', @durationKnown, 1, @now, @now)`
+                 @artworkUrl, @filePath, @fileSize, @fileMtime, 'done', @durationKnown, 1, @now, @now)`
       )
       .run({
         podcastId: input.podcastId,
@@ -130,6 +142,7 @@ export class EpisodeRepo {
         artworkUrl: input.artworkUrl ?? null,
         filePath: input.filePath ?? null,
         fileSize: input.fileSize ?? null,
+        fileMtime: input.fileMtime ?? null,
         durationKnown: input.durationSecs ?? null,
         now
       })
@@ -164,7 +177,11 @@ export class EpisodeRepo {
    * Writes a more precise release date. Playback, download state, and the
    * file path are left alone, so a rescan can repair a year-only placeholder.
    */
-  upgradeReleaseDate(id: number, incoming: ReleaseDate): boolean {
+  upgradeReleaseDate(
+    id: number,
+    incoming: ReleaseDate,
+    opts?: { replaceSamePrecision?: boolean }
+  ): boolean {
     const row = this.db
       .prepare('SELECT release_date, release_precision FROM episodes WHERE id = ?')
       .get(id) as { release_date: number | null; release_precision: string | null } | undefined
@@ -176,7 +193,12 @@ export class EpisodeRepo {
             timestamp: row.release_date,
             precision: knownPrecision(row.release_precision) ?? inferPrecision(row.release_date)
           }
-    if (!isClearerDate(current, incoming)) return false
+    const samePrecisionChanged =
+      opts?.replaceSamePrecision === true &&
+      current != null &&
+      precisionRank(current.precision) === precisionRank(incoming.precision) &&
+      current.timestamp !== incoming.timestamp
+    if (!isClearerDate(current, incoming) && !samePrecisionChanged) return false
     const info = this.db
       .prepare(
         `UPDATE episodes
@@ -188,12 +210,19 @@ export class EpisodeRepo {
   }
 
   /** Links a local file to an existing episode (legacy import match). */
-  attachFile(id: number, filePath: string, fileSize: number, durationSecs: number | null): void {
+  attachFile(
+    id: number,
+    filePath: string,
+    fileSize: number,
+    durationSecs: number | null,
+    fileMtime: number | null = null
+  ): void {
     this.db
       .prepare(
         `UPDATE episodes SET
            file_path = @filePath,
            file_size = @fileSize,
+           file_mtime = @fileMtime,
            duration_secs = COALESCE(@durationSecs, duration_secs),
            duration_known = COALESCE(@durationSecs, duration_known),
            download_state = 'done',
@@ -202,7 +231,7 @@ export class EpisodeRepo {
            updated_at = @now
          WHERE id = @id`
       )
-      .run({ id, filePath, fileSize, durationSecs, now: Date.now() })
+      .run({ id, filePath, fileSize, fileMtime, durationSecs, now: Date.now() })
   }
 
   getById(id: number): (EpisodeRow & { podcast_title: string }) | null {
@@ -220,6 +249,84 @@ export class EpisodeRepo {
       | { file_path: string | null }
       | undefined
     return row?.file_path ?? null
+  }
+
+  /** Every stored path, so a folder scan can match files without a query each. */
+  listStoredFiles(): StoredFile[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, podcast_id, guid, file_path, file_size, file_mtime
+         FROM episodes
+         WHERE file_path IS NOT NULL`
+      )
+      .all() as {
+      id: number
+      podcast_id: number
+      guid: string
+      file_path: string
+      file_size: number | null
+      file_mtime: number | null
+    }[]
+    return rows.map((row) => ({
+      id: row.id,
+      podcastId: row.podcast_id,
+      guid: row.guid,
+      filePath: row.file_path,
+      fileSize: row.file_size,
+      fileMtime: row.file_mtime
+    }))
+  }
+
+  /**
+   * Records mtime for a file whose size already matched. Does not touch
+   * updated_at, so an unchanged episode is not rewritten.
+   */
+  rememberFileMtimes(rows: { id: number; fileMtime: number }[]): void {
+    if (rows.length === 0) return
+    const stmt = this.db.prepare(
+      'UPDATE episodes SET file_mtime = @fileMtime WHERE id = @id AND file_mtime IS NULL'
+    )
+    this.db.transaction((items: { id: number; fileMtime: number }[]) => {
+      for (const row of items) stmt.run(row)
+    })(rows)
+  }
+
+  /** Writes size, mtime, and duration after a file on disk changed. */
+  updateFileStat(id: number, fileSize: number, fileMtime: number, durationSecs: number | null): void {
+    this.db
+      .prepare(
+        `UPDATE episodes SET
+           file_size = @fileSize,
+           file_mtime = @fileMtime,
+           duration_secs = COALESCE(@durationSecs, duration_secs),
+           duration_known = COALESCE(@durationSecs, duration_known),
+           updated_at = @now
+         WHERE id = @id`
+      )
+      .run({ id, fileSize, fileMtime, durationSecs, now: Date.now() })
+  }
+
+  /**
+   * Drops episodes that only existed because of a folder file, and clears
+   * the file on episodes that still belong to a feed.
+   */
+  reconcileMissingFiles(deleteIds: number[], detachIds: number[]): void {
+    if (deleteIds.length === 0 && detachIds.length === 0) return
+    const del = this.db.prepare('DELETE FROM episodes WHERE id = ?')
+    const detach = this.db.prepare(
+      `UPDATE episodes SET
+         file_path = NULL,
+         file_size = NULL,
+         file_mtime = NULL,
+         download_state = 'none',
+         updated_at = ?
+       WHERE id = ?`
+    )
+    const now = Date.now()
+    this.db.transaction(() => {
+      for (const id of deleteIds) del.run(id)
+      for (const id of detachIds) detach.run(now, id)
+    })()
   }
 
   findByFilePath(filePath: string): { id: number } | null {
@@ -583,6 +690,7 @@ export interface EpisodeRow {
   artwork_url: string | null
   file_path: string | null
   file_size: number | null
+  file_mtime: number | null
   download_state: string
   download_error: string | null
   played: number

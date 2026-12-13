@@ -9,7 +9,8 @@ import {
   episodeIdSchema,
   bulkPlayedSchema,
   openExternalSchema,
-  episodeYearsSchema
+  episodeYearsSchema,
+  episodeYearCountsSchema
 } from '@shared/validation'
 import { AUDIO_MIME_TYPES } from '@shared/constants'
 import { fetchChapters } from '../services/chapterService'
@@ -65,6 +66,11 @@ export function registerEpisodeHandlers(ctx: AppContext): void {
   ipcMain.handle(IPC.EPISODES_YEARS, (_event, raw: unknown) => {
     const podcastId = episodeYearsSchema.parse(raw ?? null)
     return ctx.episodes.listYears(podcastId ?? null)
+  })
+
+  ipcMain.handle(IPC.EPISODES_YEAR_COUNTS, (_event, raw: unknown) => {
+    const filters = episodeYearCountsSchema.parse(raw ?? {})
+    return ctx.search.countByYear(filters ?? {})
   })
 
   /** Episodes that were started but not finished, for Continue Listening. */
