@@ -1775,6 +1775,33 @@
   transition: border-color 0.12s ease;
 }
 
+.filter-select-year {
+  max-width: 180px;
+}
+
+.episode-search-snippet {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.episode-search-snippet-label {
+  margin-right: 6px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.episode-search-snippet mark {
+  background: var(--accent-soft);
+  color: var(--text);
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
 .filter-select:hover {
   border-color: var(--border-strong);
 }

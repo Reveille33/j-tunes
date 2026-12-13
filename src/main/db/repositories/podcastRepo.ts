@@ -23,9 +23,22 @@ interface PodcastRow {
   sort_order: number
 }
 
+/**
+ * Episode totals are counted here, not read from podcasts.episode_count.
+ * That column is only rewritten when a scan or feed check finishes, so the
+ * header (total) and the sidebar (unplayed) would otherwise be from
+ * different moments. Both numbers come from this one statement.
+ */
 const SELECT_PODCAST = `
-  SELECT podcasts.*,
-         (SELECT COUNT(*) FROM episodes e WHERE e.podcast_id = podcasts.id AND e.played = 0) AS unplayed_count
+  SELECT podcasts.id, podcasts.feed_url, podcasts.title, podcasts.author,
+         podcasts.description, podcasts.description_html, podcasts.artwork_url,
+         podcasts.category, podcasts.language, podcasts.link,
+         podcasts.last_checked_at, podcasts.last_error, podcasts.last_episode_at,
+         podcasts.subscribed_at, podcasts.auto_download, podcasts.is_active,
+         podcasts.sort_order,
+         (SELECT COUNT(*) FROM episodes e WHERE e.podcast_id = podcasts.id) AS episode_count,
+         (SELECT COUNT(*) FROM episodes e
+            WHERE e.podcast_id = podcasts.id AND e.played = 0) AS unplayed_count
   FROM podcasts`
 
 function toPodcast(row: PodcastRow): Podcast {

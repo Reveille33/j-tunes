@@ -3,6 +3,7 @@ import { usePodcastStore } from '../../state/podcastStore'
 import { useEpisodeStore } from '../../state/episodeStore'
 import { IconChevronDown, IconChevronUp, IconX } from '../Icons'
 import type { SortBy } from '@shared/types'
+import { allYearsLabel, matchCountLabel, visibleYearCounts, yearLabel } from '@shared/yearFilter'
 
 const FILTERS: { id: ViewFilter; label: string }[] = [
   { id: 'all', label: 'All' },
@@ -39,7 +40,9 @@ export function FilterPanel(): React.JSX.Element {
   const clearFilters = useUiStore((s) => s.clearFilters)
   const descriptionsFull = useUiStore((s) => s.descriptionsFull)
   const setDescriptionsFull = useUiStore((s) => s.setDescriptionsFull)
-  const years = usePodcastStore((s) => s.years)
+  const yearCounts = usePodcastStore((s) => s.yearCounts)
+  const matchTotal = usePodcastStore((s) => s.matchTotal)
+  const yearCountsReady = usePodcastStore((s) => s.yearCountsReady)
   const total = useEpisodeStore((s) => s.total)
   const loading = useEpisodeStore((s) => s.loading)
 
@@ -56,6 +59,14 @@ export function FilterPanel(): React.JSX.Element {
     descriptionTerm.trim().length > 0 ||
     year !== null ||
     viewFilter !== 'all'
+  const hideEmptyYears = isSearching || descriptionTerm.trim().length > 0 || viewFilter !== 'all'
+  const yearOptions = visibleYearCounts(yearCounts, year, hideEmptyYears)
+  const resultLabel =
+    loading && total === 0
+      ? 'Loading…'
+      : isSearching
+        ? matchCountLabel(total, matchTotal, year != null)
+        : `${total.toLocaleString()} ${total === 1 ? 'episode' : 'episodes'}`
 
   const handleToggleDescriptions = (checked: boolean) => {
     setDescriptionsVisible(checked)
@@ -85,17 +96,17 @@ export function FilterPanel(): React.JSX.Element {
         </label>
         <select
           id="year-filter"
-          className="filter-select"
+          className="filter-select filter-select-year"
           value={year ?? ''}
           onChange={(event) => {
             const value = event.target.value
             setYear(value ? Number(value) : null)
           }}
         >
-          <option value="">All years</option>
-          {years.map((y) => (
-            <option key={y} value={y}>
-              {y}
+          <option value="">{yearCountsReady ? allYearsLabel(matchTotal) : 'All years'}</option>
+          {yearOptions.map((row) => (
+            <option key={row.year} value={row.year}>
+              {yearLabel(row.year, row.count)}
             </option>
           ))}
         </select>
@@ -162,9 +173,7 @@ export function FilterPanel(): React.JSX.Element {
         ) : null}
 
         <span className="filter-result-count" aria-live="polite">
-          {loading && total === 0
-            ? 'Loading…'
-            : `${total.toLocaleString()} ${total === 1 ? 'episode' : 'episodes'}`}
+          {resultLabel}
         </span>
       </div>
     </div>

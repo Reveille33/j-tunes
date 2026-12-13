@@ -12,6 +12,8 @@ import type {
   EpisodeDetails,
   EpisodePage,
   EpisodeQuery,
+  EpisodeQueryFilters,
+  YearCounts,
   FeedSearchResult,
   FileAction,
   ImportProgress,
@@ -57,6 +59,7 @@ export const IPC = {
   EPISODES_SET_FAVORITE: 'episodes:setFavorite',
   EPISODES_CHAPTERS: 'episodes:chapters',
   EPISODES_YEARS: 'episodes:years',
+  EPISODES_YEAR_COUNTS: 'episodes:yearCounts',
   EPISODES_IN_PROGRESS: 'episodes:inProgress',
   EPISODE_MEDIA_URL: 'episode:mediaUrl',
 
@@ -171,6 +174,11 @@ export interface JTunesApi {
   getChapters(episodeId: number): Promise<Chapter[]>
   /** Years with episodes. A podcast id limits the list to that show. */
   listYears(podcastId?: number | null): Promise<number[]>
+  /**
+   * Per-year match counts for the active view. The selected year is ignored
+   * so the dropdown can move between years.
+   */
+  listYearCounts(filters?: EpisodeQueryFilters | null): Promise<YearCounts>
   /** Episodes that were started but not finished, newest activity first. */
   listInProgress(): Promise<Episode[]>
   getMediaSource(episodeId: number): Promise<MediaSource>

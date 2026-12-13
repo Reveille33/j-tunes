@@ -265,5 +265,13 @@ ALTER TABLE episodes ADD COLUMN release_precision TEXT;
 ALTER TABLE episodes ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS idx_episodes_favorite ON episodes(favorite);
 `
+  },
+  {
+    version: '009_file_mtime',
+    // Null until a folder scan has seen the file. ADD COLUMN is skipped when
+    // the column is already present (see execMigration).
+    sql: `
+ALTER TABLE episodes ADD COLUMN file_mtime INTEGER;
+`
   }
 ]

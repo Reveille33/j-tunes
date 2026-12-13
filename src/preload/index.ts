@@ -12,6 +12,8 @@ import type {
   EpisodeDetails,
   EpisodePage,
   EpisodeQuery,
+  EpisodeQueryFilters,
+  YearCounts,
   FeedSearchResult,
   FileAction,
   ImportProgress,
@@ -91,6 +93,8 @@ const api = {
     ipcRenderer.invoke(IPC.EPISODES_CHAPTERS, { episodeId }),
   listYears: (podcastId?: number | null): Promise<number[]> =>
     ipcRenderer.invoke(IPC.EPISODES_YEARS, podcastId ?? null),
+  listYearCounts: (filters?: EpisodeQueryFilters | null): Promise<YearCounts> =>
+    ipcRenderer.invoke(IPC.EPISODES_YEAR_COUNTS, filters ?? {}),
   listInProgress: (): Promise<Episode[]> => ipcRenderer.invoke(IPC.EPISODES_IN_PROGRESS),
   getMediaSource: (episodeId: number): Promise<MediaSource> =>
     ipcRenderer.invoke(IPC.EPISODE_MEDIA_URL, { episodeId }),

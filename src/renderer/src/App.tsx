@@ -349,6 +349,37 @@ export function App(): React.JSX.Element {
     })
   }, [])
 
+  // Sidebar and show header both read the podcast list. Refresh that list
+  // on a short timer while a scan or feed check is running so the two
+  // counts move together instead of waiting until the check finishes.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const schedule = (): void => {
+      if (timer) return
+      timer = setTimeout(() => {
+        timer = null
+        void loadLibrary()
+      }, 1000)
+    }
+    const flush = (): void => {
+      if (timer) clearTimeout(timer)
+      timer = null
+      void loadLibrary()
+    }
+    const offScan = window.api.onScanProgress((progress) => {
+      if (progress.phase === 'done') flush()
+      else schedule()
+    })
+    const offUpdate = window.api.onUpdateProgress(() => {
+      schedule()
+    })
+    return () => {
+      offScan()
+      offUpdate()
+      if (timer) clearTimeout(timer)
+    }
+  }, [loadLibrary])
+
   useEffect(() => {
     return window.api.onUpdatesCompleted((result) => {
       setChecking(false)

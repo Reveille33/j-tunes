@@ -1,7 +1,16 @@
 import { knownPrecision } from '@shared/releaseDate'
+import { parseSearchInput, type SearchPiece } from '@shared/searchText'
 import type { Db } from '../connection'
 import { releaseYearSql } from '../releaseYearSql'
-import type { Episode, EpisodePage, EpisodeQuery, SearchScope, SortBy } from '@shared/types'
+import type {
+  Episode,
+  EpisodePage,
+  EpisodeQuery,
+  EpisodeQueryFilters,
+  SearchScope,
+  SortBy,
+  YearCounts
+} from '@shared/types'
 
 interface SearchRow {
   id: number
@@ -70,8 +79,9 @@ function toEpisode(row: SearchRow): Episode {
 
 /**
  * Escapes a user-supplied string for use inside an FTS5 MATCH expression.
- * Unquoted input is interpreted as FTS5 syntax, so special characters are
- * quoted and internal double quotes doubled.
+ * Words become prefix tokens. Text in quotes becomes one phrase, so
+ * "josh allen" matches those words only when they are adjacent.
+ * A missing closing quote is treated as plain words.
  */
 export function toFtsQuery(input: string, scope?: SearchScope | null): string {
   const prefix =
@@ -82,12 +92,44 @@ export function toFtsQuery(input: string, scope?: SearchScope | null): string {
         : scope === 'file'
           ? 'file_path : '
           : ''
-  const terms = input
-    .trim()
-    .split(/\s+/)
+  return parseSearchInput(input)
+    .map((piece) => {
+      const escaped = piece.text.replace(/"/g, '""')
+      const quoted = piece.phrase ? `"${escaped}"` : `"${escaped}"*`
+      return `${prefix}${quoted}`
+    })
+    .join(' AND ')
+}
+
+/**
+ * Title hits sort ahead of a loose match split across title and notes.
+ * The phrase (quotes removed) is best, then every word present in the title.
+ * Returns null for a single word, where bm25 is enough.
+ */
+export function titleRankOrder(pieces: SearchPiece[]): { sql: string; params: Record<string, string> } | null {
+  const words = pieces
+    .flatMap((piece) => (piece.phrase ? piece.text.split(' ') : [piece.text]))
+    .map((word) => word.trim())
     .filter(Boolean)
-    .map((term) => `${prefix}"${term.replace(/"/g, '""')}"*`)
-  return terms.join(' AND ')
+  const phrase = pieces
+    .map((piece) => piece.text)
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase()
+  if (!phrase || words.length < 2) return null
+
+  const params: Record<string, string> = { rankPhrase: phrase }
+  const inTitle = words.map((word, index) => {
+    params[`rankWord${index}`] = word.toLowerCase()
+    return `instr(lower(e.title), @rankWord${index}) > 0`
+  })
+  const sql = `CASE
+    WHEN instr(lower(e.title), @rankPhrase) > 0 THEN 0
+    WHEN ${inTitle.join(' AND ')} THEN 1
+    ELSE 2
+  END`
+  return { sql, params }
 }
 
 /**
@@ -177,19 +219,97 @@ export class SearchRepo {
       query.direction ?? (sortBy === 'title' || sortBy === 'podcast' ? 'asc' : 'desc')
     const limit = Math.min(Math.max(query.limit ?? 200, 1), 1000)
     const offset = Math.max(query.offset ?? 0, 0)
+    const match = this.filterClause(filters, true)
+    const params = { ...match.params, limit, offset }
+    const rank =
+      sortBy === 'relevance' && match.useFts
+        ? titleRankOrder(parseSearchInput(filters.text ?? ''))
+        : null
+    if (rank) Object.assign(params, rank.params)
+    const order = rank
+      ? `${rank.sql} ASC, ${orderBy(sortBy, direction, match.useFts)}`
+      : orderBy(sortBy, direction, match.useFts)
 
+    const fromSql = match.useFts
+      ? `FROM episode_search s
+         JOIN episodes e ON e.id = s.rowid
+         JOIN podcasts p ON p.id = e.podcast_id
+         WHERE episode_search MATCH @ftsQuery${match.whereAnd}`
+      : `FROM episodes e
+         JOIN podcasts p ON p.id = e.podcast_id
+         ${match.whereSql}`
+
+    const rankSelect = match.useFts ? ', bm25(episode_search) AS rank' : ''
+
+    const rows = this.db
+      .prepare(
+        `SELECT ${SLIM_EPISODE_COLUMNS}${rankSelect}
+         ${fromSql}
+         ORDER BY ${order}
+         LIMIT @limit OFFSET @offset`
+      )
+      .all(params) as SearchRow[]
+
+    const countSql = match.useFts
+      ? `SELECT COUNT(*) AS n
+         FROM episode_search s JOIN episodes e ON e.id = s.rowid
+         WHERE episode_search MATCH @ftsQuery${match.whereAnd}`
+      : `SELECT COUNT(*) AS n FROM episodes e ${match.whereSql}`
+
+    const total = (this.db.prepare(countSql).get(params) as { n: number }).n
+
+    return {
+      rows: rows.map(toEpisode),
+      total,
+      hasMore: offset + rows.length < total
+    }
+  }
+
+  /**
+   * One aggregation for the year dropdown. The selected year is not applied,
+   * so every year that matches the rest of the view stays reachable.
+   */
+  countByYear(filters: EpisodeQueryFilters): YearCounts {
+    const match = this.filterClause(filters, false)
+    const yearExpr = releaseYearSql('e')
+    const sql = match.useFts
+      ? `SELECT ${yearExpr} AS year, COUNT(*) AS n
+         FROM episode_search s
+         JOIN episodes e ON e.id = s.rowid
+         WHERE episode_search MATCH @ftsQuery${match.whereAnd}
+         GROUP BY year
+         ORDER BY year DESC`
+      : `SELECT ${yearExpr} AS year, COUNT(*) AS n
+         FROM episodes e
+         ${match.whereSql}
+         GROUP BY year
+         ORDER BY year DESC`
+
+    const rows = this.db.prepare(sql).all(match.params) as { year: number | null; n: number }[]
+    let total = 0
+    const counts: YearCounts['counts'] = []
+    for (const row of rows) {
+      total += row.n
+      if (row.year != null && Number.isFinite(row.year)) {
+        counts.push({ year: row.year, count: row.n })
+      }
+    }
+    return { counts, total }
+  }
+
+  /**
+   * Shared filter for the episode list and the year counts.
+   * `includeYear` is false for the dropdown so the open year is not hidden.
+   */
+  private filterClause(
+    filters: EpisodeQueryFilters,
+    includeYear: boolean
+  ): { useFts: boolean; whereSql: string; whereAnd: string; params: Record<string, unknown> } {
     const where: string[] = []
     const params: Record<string, unknown> = {
-      limit,
-      offset,
       podcastId: filters.podcastId ?? null,
-      played: filters.played === undefined || filters.played === null ? null : filters.played ? 1 : 0,
-      favorite:
-        filters.favorite === undefined || filters.favorite === null
-          ? null
-          : filters.favorite
-            ? 1
-            : 0,
+      played: filters.played == null ? null : filters.played ? 1 : 0,
+      favorite: filters.favorite == null ? null : filters.favorite ? 1 : 0,
       downloadState: filters.downloadState ?? null
     }
 
@@ -214,7 +334,7 @@ export class SearchRepo {
       where.push('e.podcast_id = @podcastId')
     }
 
-    if (filters.year != null) {
+    if (includeYear && filters.year != null) {
       // The displayed year still decides membership, but each branch starts
       // with a release_date range so the 50k-episode library uses the index
       // instead of running the year expression on every row.
@@ -257,39 +377,6 @@ export class SearchRepo {
     // When joining through the FTS table the predicate list is appended to an
     // existing WHERE clause rather than replacing it.
     const whereAnd = whereSql ? ` AND ${whereSql.replace(/^WHERE /, '')}` : ''
-
-    const fromSql = useFts
-      ? `FROM episode_search s
-         JOIN episodes e ON e.id = s.rowid
-         JOIN podcasts p ON p.id = e.podcast_id
-         WHERE episode_search MATCH @ftsQuery${whereAnd}`
-      : `FROM episodes e
-         JOIN podcasts p ON p.id = e.podcast_id
-         ${whereSql}`
-
-    const rankSelect = useFts ? ', bm25(episode_search) AS rank' : ''
-
-    const rows = this.db
-      .prepare(
-        `SELECT ${SLIM_EPISODE_COLUMNS}${rankSelect}
-         ${fromSql}
-         ORDER BY ${orderBy(sortBy, direction, useFts)}
-         LIMIT @limit OFFSET @offset`
-      )
-      .all(params) as SearchRow[]
-
-    const countSql = useFts
-      ? `SELECT COUNT(*) AS n
-         FROM episode_search s JOIN episodes e ON e.id = s.rowid
-         WHERE episode_search MATCH @ftsQuery${whereAnd}`
-      : `SELECT COUNT(*) AS n FROM episodes e ${whereSql}`
-
-    const total = (this.db.prepare(countSql).get(params) as { n: number }).n
-
-    return {
-      rows: rows.map(toEpisode),
-      total,
-      hasMore: offset + rows.length < total
-    }
+    return { useFts, whereSql, whereAnd, params }
   }
 }

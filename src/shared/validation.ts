@@ -31,6 +31,19 @@ export const downloadStateSchema = z.enum([
   'error'
 ])
 
+/** Filters for the year dropdown. The selected year is not part of this. */
+export const episodeYearCountsSchema = z
+  .object({
+    podcastId: idSchema.nullish(),
+    played: z.boolean().nullish(),
+    downloadState: downloadStateSchema.nullish(),
+    descriptionTerm: z.string().max(500).nullish(),
+    text: z.string().max(500).nullish(),
+    searchScope: searchScopeSchema.nullish(),
+    favorite: z.boolean().nullish()
+  })
+  .nullish()
+
 export const episodeQuerySchema = z.object({
   filters: z
     .object({

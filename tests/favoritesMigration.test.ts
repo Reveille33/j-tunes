@@ -60,6 +60,20 @@ function versions(db: Db): string[] {
   )
 }
 
+describe('file mtime migration', () => {
+  it('adds file_mtime and skips the column when it is already there', () => {
+    const db = new Database(':memory:')
+    applyBefore(db, '009_file_mtime')
+    db.exec('ALTER TABLE episodes ADD COLUMN file_mtime INTEGER')
+
+    runMigrations(db)
+
+    expect(columnNames(db, 'episodes').filter((name) => name === 'file_mtime')).toEqual(['file_mtime'])
+    expect(versions(db)).toContain('009_file_mtime')
+    db.close()
+  })
+})
+
 describe('favorites migration', () => {
   it('migrates a database that already ran 004_polish_features', () => {
     const db = new Database(':memory:')
@@ -93,7 +107,8 @@ describe('favorites migration', () => {
       '005_playlists',
       '006_podcast_folders',
       '007_release_precision',
-      '008_favorites'
+      '008_favorites',
+      '009_file_mtime'
     ])
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
     db.close()

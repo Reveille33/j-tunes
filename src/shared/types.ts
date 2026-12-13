@@ -140,6 +140,18 @@ export interface EpisodePage {
   hasMore: boolean
 }
 
+/** Episodes in one displayed year for the current view, ignoring the selected year. */
+export interface YearCount {
+  year: number
+  count: number
+}
+
+export interface YearCounts {
+  counts: YearCount[]
+  /** Matches for the active filters, including episodes with no release date. */
+  total: number
+}
+
 /** A normalised feed, independent of RSS or Atom. */
 export interface ParsedFeed {
   title: string
